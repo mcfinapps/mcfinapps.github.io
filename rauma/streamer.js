@@ -37,6 +37,7 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
  shape.setAttribute('bakedAO',new T.Uint8BufferAttribute(new Uint8Array(count).fill(248),1,true))
  const scale=new T.Vector3(),m=new T.Matrix4(),color=new T.Color()
  const entries=tileIndex.map(([key,x,y,boxes])=>{
+  boxes=boxes.filter(([x,y])=>!vesselBoxes.has(x+","+y))
   const coarse=new T.InstancedMesh(shape,mat,boxes.length)
   boxes.forEach(([u,v,w,d,h,angle,roof],i)=>{
    m.makeRotationZ(angle/100).scale(scale.set(Math.max(1,w),Math.max(1,d),h+1))

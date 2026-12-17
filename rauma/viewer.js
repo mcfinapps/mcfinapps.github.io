@@ -35,7 +35,7 @@ sun.shadow.bias=-.00014
 scene.add(sun,sun.target,ambient)
 const shade=movingShadows(sun,renderer)
 let broadReady=Infinity
-const uniforms={homeShare:{value:.125},broadFade:{value:0},coastLight:{value:new T.Vector2()},dayContrast:{value:0},goldenLight:{value:0},roofSheen:{value:1},seconds:{value:0},sunRay:{value:new T.Vector3()},sunPower:{value:0},districtMap:{value:distantAO},glassSky:{value:new T.Color()},coverage:{value:0},night:{value:0},freeze:{value:0},season:{value:0},leafCycle:{value:new T.Vector2()},aoWeight:{value:1},groundAO:{value:groundTexture}}
+const uniforms={cropTint:{value:new T.Vector3()},homeShare:{value:.125},broadFade:{value:0},coastLight:{value:new T.Vector2()},dayContrast:{value:0},goldenLight:{value:0},roofSheen:{value:1},seconds:{value:0},sunRay:{value:new T.Vector3()},sunPower:{value:0},districtMap:{value:distantAO},glassSky:{value:new T.Color()},coverage:{value:0},night:{value:0},freeze:{value:0},season:{value:0},leafCycle:{value:new T.Vector2()},aoWeight:{value:1},groundAO:{value:groundTexture}}
 // Read exactly the same baked visibility in inspection and daylight modes.
 
 const [regional,sea,outerMap,isles,relief]=await loadingMaps
@@ -155,15 +155,20 @@ mat.onBeforeCompile=s=>{
  surface=kind==53.?8.:kind; if(kind==53.)roomSeed=-1.; slope=abs(normal.z);`)
  s.fragmentShader=vary+readAO+lampZoneGLSL+snowFieldGLSL+`uniform vec2 coastLight; uniform float seconds,sunPower,roofSheen,goldenLight,dayContrast; uniform vec3 sunRay,airColor; uniform sampler2D outerMap,isles,site,regional,sea,roadMid,roadNear,roadMaterial;
 
+ uniform vec3 cropTint;
+ float fieldWeight=0.;
  vec3 mappedLand(vec2 p,vec2 uv){
   vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/192.;
-  vec3 farColor=texture2D(regional,uv).rgb;
-  vec3 midColor=texture2D(roadMid,m+.5).rgb;
-  vec3 closeColor=texture2D(roadNear,n+.5).rgb;
+  vec4 farColor=texture2D(regional,uv);
+  vec4 midColor=texture2D(roadMid,m+.5);
+  vec4 closeColor=texture2D(roadNear,n+.5);
   float footprint=length(fwidth(p));
   float a=(1.-smoothstep(.33,.49,max(abs(m.x),abs(m.y))))*(1.-smoothstep(1.7,4.,footprint));
   float b=(1.-smoothstep(.31,.49,max(abs(n.x),abs(n.y))))*(1.-smoothstep(.45,1.2,footprint));
-  return mix(mix(farColor,midColor,a),closeColor,b);
+  vec4 land=mix(mix(farColor,midColor,a),closeColor,b);
+  fieldWeight=smoothstep(.01,.38,1.-land.a);
+  float grain=clamp(dot(land.rgb,vec3(.27,.63,.1))/.339,.56,1.30);
+  return mix(land.rgb,cropTint*grain,fieldWeight*.96);
  }
   uniform float freeze; uniform vec2 leafCycle; uniform bool satellite,routes; uniform vec3 glassSky; uniform float coverage,night,season,homeShare;
  float hash2(vec2 p){return fract(sin(dot(mod(p,1000.),vec2(12.9898,78.233)))*43758.5453);}
@@ -216,7 +221,7 @@ mat.onBeforeCompile=s=>{
   vec3 land=mix(mappedLand(pos,regionUV),texture2D(outerMap,wideUV).rgb,outer);
   float vegetation=smoothstep(.005,.055,land.g-land.r);
   if(!satellite)land=mix(vec3(.29,.27,.25),vec3(.16,.27,.092),vegetation);
-  diffuseColor.rgb=mix(land,vec3(.34,.18,.06),season*vegetation*.42);
+  diffuseColor.rgb=mix(land,vec3(.34,.18,.06),season*vegetation*.42*(1.-fieldWeight));
   diffuseColor.rgb*=1.-.24*vegetation*dayContrast;
   float grainFade=1.-smoothstep(.12,.58,length(fwidth(pos)));
   diffuseColor.rgb*=(1.+grainFade*(hash2(floor(pos*6.))-.5)*.11);
@@ -272,7 +277,7 @@ mat.onBeforeCompile=s=>{
  textureFactor=mix(textureFactor,1.+.25*flecks*fleckFade,gravel);
  float variation=.029*sin(pos.x*.81+sin(pos.y*.63))+.024*sin(pos.y*1.72+sin(pos.x));
  diffuseColor.rgb*=routes?1.:textureFactor+variation;
- diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.39,.19,.055),season*grass*(routes?0.:1.));
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.39,.19,.055),season*grass*(1.-fieldWeight)*(routes?0.:1.));
  }
  if(!routes&&!offshore&&(abs(surface-4.)<.1||abs(surface-14.)<.1)){
   float turf=smoothstep(.008,.058,diffuseColor.g-diffuseColor.r);
@@ -1807,7 +1812,7 @@ const dome=new T.Mesh(new T.SphereGeometry(13000,48,24),new T.ShaderMaterial({
 dome.frustumCulled=false;dome.renderOrder=10;scene.add(dome)
 const stars=makeStars(scene,air,dome)
 let baseHaze=0
-const climate=raumaClimate(Object.assign(id=>$(id),{flight:()=>flight,earlyTour:()=>demoStops<=10,opening:()=>shot?.intro||flight?.next.central||shot?.central,stop:()=>{if(demo.checked)endDemo()}}),updateLight)
+const climate=raumaClimate(Object.assign(id=>$(id),{rateAt:ms=>demoSpeed(solarAt(ms).direction.z),flight:()=>flight,earlyTour:()=>demoStops<=10,opening:()=>shot?.intro||flight?.next.central||shot?.central,stop:()=>{if(demo.checked)endDemo()}}),updateLight)
 const wx=climate.state
 function atmosphere(up,light,clear,decl){
  const style=Number($('styling').value)/100
@@ -1903,7 +1908,7 @@ function atmosphere(up,light,clear,decl){
 
 function solarAt(advance){
  // Approximate solar time including equation of time and Finnish longitude.
- const g=2*pi*(wx.year/12-.00137)
+ const g=2*pi*(wx.year/12+advance/(365.2425*86400000)-.00137)
  const decl=.006918-.399912*cos(g)+.070257*sin(g)-.006758*cos(2*g)+.000907*sin(2*g)-.002697*cos(3*g)+.00148*sin(3*g)
  const eq=229.18*(.000075+.001868*cos(g)-.032077*sin(g)-.014615*cos(2*g)-.040849*sin(2*g))
  const utc=(((wx.solarTime+advance)/60000%1440)+1440)%1440
@@ -1911,9 +1916,17 @@ function solarAt(advance){
  const up=sin(L)*sin(decl)+cos(L)*cos(decl)*cos(A)
  return {decl,direction:new T.Vector3(-cos(decl)*sin(A),cos(L)*sin(decl)-sin(L)*cos(decl)*cos(A),up).normalize()}
 }
+function demoSpeed(up){return 240*(1+T.MathUtils.smoothstep(-up,0,.045))}
 function tourSun(seconds){
  return solarAt($('running').checked?seconds*wx.demoRate*1000:0).direction
 }
+// Monthly linear RGB anchors for a representative cereal field.
+const cropEnd=new T.Vector3()
+const cropYear=[
+ [.19,.14,.085],[.19,.14,.085],[.19,.14,.085],[.21,.145,.081],
+ [.155,.103,.057],[.176,.30,.064],[.125,.265,.045],[.49,.353,.082],
+ [.41,.298,.137],[.235,.159,.079],[.17,.118,.074],[.19,.14,.085],[.19,.14,.085]
+]
 function updateLight(){
  // The initial view is selected before climate.init supplies solar time.
  // Its first synchronous paint will apply lighting with a valid date.
@@ -1922,7 +1935,7 @@ function updateLight(){
  uniforms.homeShare.value=litHomes(mins)
  setTowerTime(Math.floor(mins))
  const {direction,decl}=solarAt(0),up=direction.z
- wx.demoRate=240*(1+T.MathUtils.smoothstep(-up,0,.045))
+ wx.demoRate=demoSpeed(up)
  const light=clamp((up+.13)*4,0,1),clear=true
  shade.aim(direction)
  if(wx.blend){
@@ -1947,6 +1960,7 @@ function updateLight(){
  marinaSeason?.(uniforms.freeze.value)
  uniforms.leafCycle.value.set(step(phase,8.05,8.9),Math.max(1-step(phase,4.1,4.85),step(phase,9.25,10)))
  const palette=[.87,.85,.67,.34,.09,0,0,.03,.35,.92,.89,.87,.87],m=Math.floor(phase)
+ uniforms.cropTint.value.fromArray(cropYear[m]).lerp(cropEnd.fromArray(cropYear[m+1]),step(phase-m,0,1))
  uniforms.season.value=T.MathUtils.lerp(palette[m],palette[m+1],step(phase-m,0,1))
  const mode=$('mode').value,inspect=mode!=='color'
  for(const s of shopSigns)s.visible=!inspect
@@ -2335,12 +2349,20 @@ let firstDraw=Infinity
 let lastDemoEye=null,slowestFrame=0
 let first=true
 let last=performance.now(),then=last,frames=0,framePeriod=1/60
+// Keep the clock on visible wall time. Camera smoothing has its own delta.
+let clockStamp=null
+document.addEventListener('visibilitychange',()=>{clockStamp=document.hidden?null:performance.now()})
+function clockDelta(now){
+ const previous=clockStamp
+ clockStamp=document.hidden||previewImage?null:Math.max(now,previous??now)
+ return previous===null||clockStamp===null?0:(clockStamp-previous)/1000
+}
 function animate(now){
  const elapsed=Math.max(0,(now-last)/1000)
  last=Math.max(last,now)
  const dt=Math.min(.07,elapsed)
  matchPreview(now)
- climate.sync(document.hidden||previewImage?0:demo.checked?Math.min(elapsed,framePeriod*1.45,.045):elapsed)
+ climate.sync(clockDelta(now))
  if(['a','d','w','s','e','q'].some(k=>keys.has(k)))shot=null
  // Never replay elapsed time after a streaming stall or a background pause.
  if(demo.checked){

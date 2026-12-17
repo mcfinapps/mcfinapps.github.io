@@ -165,7 +165,23 @@ function raumaClimate(ui,paint){
   tick+=dt
   if(!force&&tick<(demo||sample?.changing ? .065 : .5))return
   const delta=tick;tick=0
-  clock=live?Date.now():clock+(ui('running').checked?delta*(demo?state.demoRate:1)*1000:0)
+  if(live)clock=Date.now()
+  else if(delta>0&&ui('running').checked){
+   if(!demo)clock+=delta*1000
+   else{
+    // Account for dawn/dusk inside a slow frame without replaying camera,
+    // rendering or weather updates. Bound work after a suspended machine.
+    const steps=Math.min(600,Math.max(1,Math.ceil(delta*15)))
+    let advance=0
+    for(let i=0;i<steps;i++){
+     const rate=i&&ui.rateAt?ui.rateAt(advance):state.demoRate
+     const ms=delta*1000/steps
+     // Midpoint integration keeps the smooth day/night ramp consistent.
+     advance+=(ui.rateAt?ui.rateAt(advance+rate*ms*.5):rate)*ms
+    }
+    clock+=advance
+   }
+  }
   let civil=local(clock),season=civil,offset=civil-clock
   state.blend=null
   if(demo){

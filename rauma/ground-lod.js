@@ -75,6 +75,7 @@ function groundLOD(image,uniforms,renderer){
    }
    const tint={sand:'#d5be91d9',heath:'#807746ac',wetland:'#64724bbb',scrub:'#546532aa',grassland:'#94a161aa',park:'#73854d59',garden:'#89945673',grass:'#8d9f59ab',meadow:'#a2a162b8',farmyard:'#ac9579b0',play:'#ceaf86ad',allotments:'#817447bb'}
    paint(t.cover==='park'?-5:-4,crops?['#b4a062df','#b9ac73d9','#94994bd9','#ada456df','#9c995bda'][t.tone]:tint[t.cover])
+   if(crops)layers.at(-1).crop=true
    if(crops||garden){
     const rows=new Path2D(),r=Math.hypot(x1-x0,y1-y0)/2+1
     const c=Math.cos(t.dir*Math.PI/180),s=Math.sin(t.dir*Math.PI/180)
@@ -340,7 +341,7 @@ function groundLOD(image,uniforms,renderer){
  function level(name,width,height,pixels,rows){
   const c=document.createElement('canvas')
   c.width=pixels;c.height=rows
-  const ctx=c.getContext('2d',{alpha:false})
+  const ctx=c.getContext('2d',{alpha:true})
   // Local material IDs share the existing clipmap transform and mip chain.
   const mask=name==='roadNear'?document.createElement('canvas'):null
   if(mask){mask.width=pixels;mask.height=rows}
@@ -400,6 +401,12 @@ function groundLOD(image,uniforms,renderer){
      continue
     }
     draw(ctx,a,a.color)
+    // Reserve half the ground alpha for farmland. Later roads and paths
+    // restore opacity, so their markings and colors survive every season.
+    if(a.crop){
+     ctx.save();ctx.globalCompositeOperation='destination-out'
+     ctx.fillStyle='rgba(0,0,0,.5)';ctx.fill(a.path);ctx.restore()
+    }
     if(ids)draw(ids,a,a.mask)
    }
    fieldLines(ctx,x,y,width,height)
