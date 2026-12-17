@@ -885,8 +885,9 @@ const profiles={
 const recent=[]
 function plan(name,opening=false){
  const [x,y,z,a,b,d]=presets[name], [floor,list]=profiles[name]||[41,/silta|kanal|lahti|meri|saari|harbour/i.test(name)?waterfront:d>145?openShots:streetShots]
- const options=list.split(' ').filter(k=>!recent.includes(k))
- const kind=opening?'establish':Math.random()<.05&&!recent.includes('hold')?'hold':options[Math.floor(Math.random()*options.length)]
+ const early=demoStops<10
+ const options=list.split(' ').filter(k=>!recent.includes(k)&&(!early||!['tiltUp','tiltDown'].includes(k)))
+ const kind=opening?'establish':!early&&Math.random()<.05&&!recent.includes('hold')?'hold':options[Math.floor(Math.random()*options.length)]
  recent.push(kind)
  if(recent.length>5)recent.shift()
  const legs=combinations[kind]
@@ -945,10 +946,27 @@ function streetRun(s,id){
  const entryRoll=!s.central&&Math.random()<.48,low=2.15,barrel=!entryRoll&&Math.random()<.57
  const dropStart=s.central?12:entryRoll?72:53,diveLength=s.central?54:entryRoll?143:94
  const center=x=>(sample(x-9)+2*sample(x-4)+3*sample(x)+2*sample(x+4)+sample(x+9))/9
- const lane=q=>center(start+dir*q)+(s.central?0:bank*18)*(1-smooth(q,0,94))
+ const rawLane=q=>center(start+dir*q)+(s.central?0:bank*18)*(1-smooth(q,0,94))
+ // Filter surveyed bumps spatially once. Cubic interpolation keeps velocity
+ // continuous across street nodes and the two-metre elevation grid.
+ const glide=sample=>{
+  const knots=[]
+  for(let i=-1;i<=Math.ceil(span/6)+2;i++){
+   let sum=0
+   for(let j=-4;j<=4;j++)sum+=(5-Math.abs(j))*sample(6*i+3*j)
+   knots.push(sum/25)
+  }
+  return q=>{
+   const i=Math.floor(q/6),u=q/6-i
+   const a=knots[i],b=knots[i+1],c=knots[i+2],d=knots[i+3]
+   return b+.5*u*(c-a+u*(2*a-5*b+4*c-d+u*(3*(b-c)+d-a)))
+  }
+ }
+ const lane=s.central?glide(rawLane):rawLane
+ const grade=s.central?glide(q=>surfaceElevation(start+q,lane(clamp(q,0,span)))):null
  // Keep the nose aligned with the street as a whole, even across a dogleg.
- const a=Math.atan2(-dir*span,center(finish)-center(start)),r=58,y=lane(0),base=surfaceElevation(start,y)
- const entrySlope=(lane(6)-y)/6
+ const a=Math.atan2(-dir*span,center(finish)-center(start)),r=58,y=lane(0),base=grade?grade(0):surfaceElevation(start,y)
+ const entrySlope=(lane(.01)-y)/.01
  if(s.central)s.entrySlope=entrySlope
  const endY=lane(span),ground=surfaceElevation(finish,endY)
  const [nx,ny]=presets[s.onward]||[finish+dir*550,endY]
@@ -977,18 +995,20 @@ function streetRun(s,id){
   const rollTime=entryRoll?2.75:1.35
   const rollPhase=T.MathUtils.smootherstep(flip,0,rollTime)
   const clear=entryRoll||barrel?smooth(Math.abs(flip-rollTime/2),rollTime/2,rollTime/2+.92):1
-  const [offset,bankCorrection]=gust(sec,drift*clear)
-  const lateral=offset+.095*drift*sin(sec*.415)
+  const calm=s.central?.28*smooth(sec,2.7,5.5):1
+  const [offset,bankCorrection]=gust(sec,drift*clear*calm)
+  const lateral=offset+.095*calm*drift*sin(sec*.415)
   let x=start+dir*q+lateral*cos(a),y=lane(q)+lateral*sin(a)
   // Carry the approach tangent through the first metres before following bends.
   if(s.central&&q<24)y+=(lane(0)+q*entrySlope-lane(q))*(1-smooth(q,0,24))
   const heave=barrel?.5*T.MathUtils.smootherstep(flip,-.44,0)-rollPhase+.5*T.MathUtils.smootherstep(flip,rollTime,rollTime+.75):0
-  let z=surfaceElevation(x,y)+low+(dropStart-low)*dive+12*Math.max(0,(q-span+35)/35)**2+drift*(.25*sin(sec*.56)+heave)
+  const roadZ=grade?T.MathUtils.lerp(grade(q),ground,smooth(q,span-20,span)):surfaceElevation(x,y)
+  let z=roadZ+low+(dropStart-low)*dive+12*Math.max(0,(q-span+35)/35)**2+drift*(.25*calm*sin(sec*.56)+heave)
   if(s.central&&q<diveLength){
    // Cubic descent begins at 5.84 m/s and levels out with zero vertical speed.
    const u=q/diveLength
    z-=(dropStart-low)*1.333*u*(1-u)**2
-   z+=(base-surfaceElevation(x,y))*dive
+   z+=(base-roadZ)*dive
   }
   yaw=a
   pitch=(s.central?.19*dive:.26*dive+.42*sin(pi*dive))-.022*(1-dive)-(theta0-.022)*pull
@@ -1394,7 +1414,7 @@ function flyNext(){
    pitch=Math.atan2(height,run)
   }
  }
- const spiral=!next.run&&range>next.r*2.5&&Math.random()<.32
+ const spiral=demoStops>=10&&!next.run&&range>next.r*2.5&&Math.random()<.32
  if(spiral){
   const drop=next.span*(.36+.44*Math.random())
   Object.assign(next,{kind:'inward',legs:null,travel:0,side:0,tilt:0,
@@ -1470,6 +1490,10 @@ function flyNext(){
  if(!next.run&&!next.legs&&next.turn){
   const degrees=Math.abs(next.turn)/rad
   next.duration=flight.lead+degrees/(next.flow?6.6:3.85)
+ }
+ // Count actual visits only. Keep the opening reel moving between stops.
+ if(demoStops<10&&!next.onward&&!next.roam){
+  next.duration=flight.lead+(next.legs||next.turn||next.reverse?12:9)+3*Math.random()
  }
  shot=null
 }
