@@ -7,6 +7,8 @@ if(typeof window==='undefined'&&typeof importScripts==='function'){
     const res=await fetch(data.city)
     Object.assign(self,await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).json())
     importScripts(...data.urls)
+    // The page resolves deck grades before starting the tile worker.
+    railSpans.splice(0,railSpans.length,...data.railSpans)
     postMessage({ready:true})
    }catch(error){postMessage({failure:String(error)})}
    return
@@ -134,7 +136,7 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
     prepare()
    }
    const urls=['three','model','streets','terrain','horizon','region'].map(k=>k+'.js?v='+versionOf(k+'.js'))
-   worker.postMessage({urls,city:'stream/city.bin?v='+versionOf('city.bin')})
+   worker.postMessage({urls,railSpans,city:'stream/city.bin?v='+versionOf('city.bin')})
   }catch(error){stopBuilder(error)}
  }
  function run(){

@@ -296,7 +296,9 @@ function shopMaterial(base){
   s.uniforms.shelf={value:sheet}
   s.vertexShader='attribute vec4 pane; varying vec4 bay;\n'+s.vertexShader.replace('roofNormal=normal;', 'bay=pane;roofNormal=normal;')
   s.fragmentShader='varying vec4 bay; uniform sampler2D shelf;\n'+s.fragmentShader.replace('totalEmissiveRadiance+=mix(reflection',`
-  if(bay.z>0.0 && distance(cameraPosition,worldP)<130.){
+  vec3 paneDelta=cameraPosition-worldP;
+  float paneRange2=dot(paneDelta,paneDelta);
+  if(bay.z>0.0 && paneRange2<33856.){
    vec3 tangent=vec3(-roofNormal.y,roofNormal.x,0.);
    vec2 ray=-vec2(dot(eye,tangent),eye.z)/max(.18,abs(dot(eye,roofNormal)));
    float slot=floor(bay.w/8.);
@@ -323,7 +325,7 @@ function shopMaterial(base){
    vec4 display=texture2D(shelf,(cell+clamp(front,.012,.988))*vec2(.125,.125));
    room=mix(room,display.rgb*.78,display.a*step(0.,min(front.x,front.y))*step(max(front.x,front.y),1.));
    room*=mix(vec3(.79,.84,.91),vec3(1.09,1.02,.92),seed);
-   float nearView=1.-smoothstep(55.,128.,distance(cameraPosition,worldP));
+   float nearView=1.-smoothstep(78.,184.,sqrt(paneRange2));
    vec3 behind=room*mix(vec3(.84),vec3(.23)+lamp*2.35,night);
    totalEmissiveRadiance+=mix(mix(reflection,lamp,night),behind+lamp*night*(.13+.16*bay.y)+reflection*(.19+.23*smoothstep(.18,.87,bay.y)+.64*grazing*grazing),nearView);
   }else totalEmissiveRadiance+=mix(reflection`)

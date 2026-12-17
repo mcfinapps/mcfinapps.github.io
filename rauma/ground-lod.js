@@ -20,6 +20,18 @@ function groundLOD(image,uniforms,renderer){
   joints.set(String(a),{id,station:0,type})
   joints.set(String(b),{id,station:length,type})
  }
+ // Shared surface nodes only. Grade-separated lines can cross in plan.
+ const branches=new Map()
+ for(const [t,p] of regionalLines){
+  if(t.bridge||t.tunnel||t.area==='yes'||!['trunk','primary','secondary','tertiary','residential','unclassified','trunk_link','primary_link','secondary_link'].includes(t.highway))continue
+  const {w}=renderedRoad(t,roadProfile(t).width)
+  for(let i=0;i<p.length;i++){
+   const k=String(p[i]),node=branches.get(k)||{count:0,r:0}
+   node.count+=i===0||i===p.length-1?1:2
+   node.r=Math.max(node.r,w*.5+.35)
+   branches.set(k,node)
+  }
+ }
  const winter=[],layers=[],crossed=new Set()
  for(const [t,p] of regionalLines){
   if(t.bridge)continue // Deck geometry carries the upper route.
@@ -136,7 +148,7 @@ function groundLOD(image,uniforms,renderer){
   }
   paint(walk?4:6,walk?'#928976':track?'#aa997b':'#b4aea6',w+(walk?.32:.56),'#0f0')
   if(!walk&&!track)paint(6.5,'#615f5d',w+.17,'#f00')
-  paint(walk?5:7,fill,w,material)
+  paint(walk?5:major?7.1:7,fill,w,material)
   if(track&&!walk){
    // Compacted wheel strips leave a lighter, irregular gravel crown.
    for(const side of [-1,1])paint(8,'#68533746',.43,'#808000',shifted(side*Math.min(.8,w*.27)))
@@ -146,7 +158,11 @@ function groundLOD(image,uniforms,renderer){
   for(let i=1;i<p.length;i++)dist.push(dist[i-1]+Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]))
   const total=dist.at(-1)
   if(total<.1)continue
-  for(const i of t.joins||[])gaps.push([dist[i]-5.1,dist[i]+5.1])
+  for(let i=0;i<p.length;i++){
+   const node=branches.get(String(p[i]))
+   const r=Math.max(t.joins?.includes(i)?5.1:0,node?.count>=3&&!t.tunnel?node.r:0)
+   if(r)gaps.push([dist[i]-r,dist[i]+r])
+  }
   for(const i of t.zebra||[]){
    const [x,y]=p[i],a=p[Math.max(0,i-1)],b=p[Math.min(i+1,p.length-1)]
    gaps.push([dist[i]-2.45,dist[i]+2.45])
@@ -294,6 +310,40 @@ function groundLOD(image,uniforms,renderer){
   path.arc(x,y,r,0,2*Math.PI)
   layers.push({path,order:1.6,width:.14,color:'#ebe0bb',mask:'#000',dash:[],phase:0,x0:x-r,x1:x+r,y0:y-r,y1:y+r})
  }
+ // Otanlahti swimming lawn and the darker wet sand along its waterline.
+ for(const [color,width,coords] of [
+  ['#809449',0,[[-2131,1047],[-2111,1084],[-2047,1057],[-2055,1021],[-2072,1004],[-2100,1011]]],
+  ['#c5aa80',3,[[-2153,1030],[-2147,1014],[-2137,997],[-2134,979],[-2136,954],[-2131,937]]],
+  ['#c6ad88',2,[[-2110,908],[-2091,893],[-2063,881],[-2036,865]]]
+ ]){
+  const path=new Path2D()
+  for(const [x,y] of coords)path.lineTo(x,y)
+  if(!width)path.closePath()
+  layers.push({path,order:1.75,width,color,mask:'#000',dash:[],phase:0,x0:-2156,x1:-2030,y0:860,y1:1090})
+ }
+ // Quay access lanes traced from the 2 m NLS survey mosaic, local metre grid.
+ // Rasterize once per clipmap update, with the same winter wear as local streets.
+ for(const [w,...points] of [
+  [8,[0,132],[55,128],[164,120],[345,105],[420,97],[488,126],[530,146],[595,162],[684,164],[745,164],[780,148]],
+  [7,[0,190],[155,182],[345,168],[507,156],[595,162]],
+  [6,[155,182],[164,255]], [7,[345,105],[345,168],[355,244]],
+  [7,[242,114],[239,63],[228,12]], [6,[0,88],[239,63]],
+  [8,[317,0],[420,97]], [6,[488,126],[507,156],[533,234]],
+  [7,[747,165],[849,181],[929,182],[935,224],[1050,210]],
+  [7,[652,410],[766,403],[851,402],[901,403],[903,373],[902,320],[999,315],[1068,302]],
+  [6,[654,333],[698,325],[902,320]],
+  [8,[652,425],[735,453],[818,489],[855,478],[999,469],[1150,459],[1156,400]],
+  [7,[851,402],[901,403],[855,478]], [6,[999,315],[1001,381],[999,469]],
+  [7,[818,489],[825,550],[879,600],[958,618],[1066,622],[1137,654]],
+  [6,[825,550],[802,580],[741,552],[668,536],[605,534],[521,515]]
+ ]){
+  const path=new Path2D(),xy=points.map(([u,v])=>[2*u-4500,340-2*v])
+  for(const [x,y] of xy)path.lineTo(x,y)
+  const xs=xy.map(a=>a[0]),ys=xy.map(a=>a[1])
+  const base={path,width:w,x0:Math.min(...xs),x1:Math.max(...xs),y0:Math.min(...ys),y1:Math.max(...ys),dash:[],phase:0}
+  layers.push({...base,order:6.62,width:w+1.1,color:'#a29e94',mask:'#0f0'},{...base,order:7.08,color:'#828387',mask:'#f00'})
+  winter.push({...base,order:1,color:'#ff0000'})
+ }
  // VT12 ramp mouths, aligned to the 2025 orthophoto and mapped kerbs.
  // Use the ordinary clipmaps so these details receive snow, wear and distance filtering.
  {
@@ -368,7 +418,7 @@ function groundLOD(image,uniforms,renderer){
   const origin=new T.Vector2(Infinity,Infinity)
   uniforms[name+'Center']={value:origin}
   return (x,y)=>{
-   if(Math.max(Math.abs(x-origin.x),Math.abs(y-origin.y))<width*.24)return
+   if(Math.max(Math.abs(x-origin.x),Math.abs(y-origin.y))<width*(ids?.15:.24))return
    if(history&&Number.isFinite(origin.x)){
     const spare=uniforms.previousWear.value
     uniforms.previousWear.value=snow
@@ -389,10 +439,11 @@ function groundLOD(image,uniforms,renderer){
     if(!a.width){dest.fillStyle=color;dest.fill(a.path);return}
     dest.lineCap=a.order>=8?'butt':'round'
     dest.lineJoin='round'
-    dest.strokeStyle=color;dest.lineWidth=width===1024&&a.order===10?Math.max(.34,a.width):a.width
+    dest.strokeStyle=color;dest.lineWidth=width===1024&&a.order===10?Math.max(.19,a.width):a.width
     dest.setLineDash(a.dash);dest.lineDashOffset=a.phase
     dest.stroke(a.path)
    }
+   golfGround(ctx,x,y,width,height)
    for(const a of layers){
     if(a.x1<x-width/2-18||a.x0>x+width/2+18||a.y1<y-height/2-18||a.y0>y+height/2+18)continue
     if(a.order>=8&&width/pixels>1||a.order===9&&!ids)continue
@@ -435,11 +486,11 @@ function groundLOD(image,uniforms,renderer){
   }
  }
  level('regional',9000,5200,4050,2340)(-400,200)
- const mid=level('roadMid',1024,1024,1536,1536),near=level('roadNear',192,192,1536,1536)
+ const mid=level('roadMid',1024,1024,1536,1536),near=level('roadNear',320,320,1920,1920)
  return (camera,target,layer)=>{
   // Snap to whole texels so strokes stay stable when the coverage moves.
   const x=Math.round(camera.x*.6+target.x*.4),y=Math.round(camera.y*.6+target.y*.4)
   if(layer!=='near')if(camera.z<3200||!Number.isFinite(uniforms.roadMidCenter.value.x))mid(2*Math.round(x/2),2*Math.round(y/2))
-  if(layer!=='mid')if(camera.z<900||!Number.isFinite(uniforms.roadNearCenter.value.x))near(x,y)
+  if(layer!=='mid')if(camera.z<900||!Number.isFinite(uniforms.roadNearCenter.value.x))near(Math.round(camera.x*.32+target.x*.68),Math.round(camera.y*.32+target.y*.68))
  }
 }

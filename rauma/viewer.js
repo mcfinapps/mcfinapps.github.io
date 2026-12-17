@@ -117,9 +117,9 @@ mat.onBeforeCompile=s=>{
  uniform vec2 previousCenter;
  uniform float poolBlend;
  vec3 wearAt(vec2 p){
-  vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/192.;
+  vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/320.;
   float fade=1.-smoothstep(.32,.49,max(abs(m.x),abs(m.y)));
-  return mix(texture2D(roadMidSnow,m+.5).rgb*fade,texture2D(roadNearSnow,n+.5).rgb,1.-smoothstep(.31,.49,max(abs(n.x),abs(n.y))));
+  return mix(texture2D(roadMidSnow,m+.5).rgb*fade,texture2D(roadNearSnow,n+.5).rgb,1.-smoothstep(.28,.49,max(abs(n.x),abs(n.y))));
  }
  `
  const vary=plough+'varying float roomSeed; varying vec3 roofNormal; varying float visibilityAO; varying vec3 worldP; varying float surface; varying float slope;\n'
@@ -158,13 +158,13 @@ mat.onBeforeCompile=s=>{
  uniform vec3 cropTint;
  float fieldWeight=0.;
  vec3 mappedLand(vec2 p,vec2 uv){
-  vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/192.;
+  vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/320.;
   vec4 farColor=texture2D(regional,uv);
   vec4 midColor=texture2D(roadMid,m+.5);
   vec4 closeColor=texture2D(roadNear,n+.5);
   float footprint=length(fwidth(p));
   float a=(1.-smoothstep(.33,.49,max(abs(m.x),abs(m.y))))*(1.-smoothstep(1.7,4.,footprint));
-  float b=(1.-smoothstep(.31,.49,max(abs(n.x),abs(n.y))))*(1.-smoothstep(.45,1.2,footprint));
+  float b=(1.-smoothstep(.28,.49,max(abs(n.x),abs(n.y))))*(1.-smoothstep(.62,1.55,footprint));
   vec4 land=mix(mix(farColor,midColor,a),closeColor,b);
   fieldWeight=smoothstep(.01,.38,1.-land.a);
   float grain=clamp(dot(land.rgb,vec3(.27,.63,.1))/.339,.56,1.30);
@@ -237,6 +237,11 @@ mat.onBeforeCompile=s=>{
    float wet=smoothstep(.02,.36,mask)*(1.-smoothstep(.41,.6,mask));
    diffuseColor.rgb*=1.-wet*.35;
   }
+  // Narrow Syväraumankatu channel lost under the road in the raster.
+  if(pos.x>-1570.&&pos.x< -1514.){
+   float dy=abs(pos.y-1536.-(pos.x+1570.)*.105);
+   mask=max(mask,(1.-smoothstep(3.1,4.1,dy))*smoothstep(0.,6.,min(pos.x+1570.,-1514.-pos.x)));
+  }
   // Use the existing water mask mip chain to derive shallow water and wet margins.
   float fringe=texture2D(sea,regionUV,1.9).r;
   float coastFade=(1.-outer)*(1.-smoothstep(1.7,6.,length(fwidth(pos))));
@@ -246,6 +251,10 @@ mat.onBeforeCompile=s=>{
   diffuseColor.rgb*=1.-edgeBand*(.25+.17*rock);
   offshore=mask>.48;
   diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.034,.116,.14),vec3(.086,.192,.162),edgeBand*(.79+.27*rock)),smoothstep(.38,.6,mask));
+  if(pos.x>1180.&&pos.x<2070.&&pos.y> -950.&&pos.y<158.){
+   float reeds=edgeBand*smoothstep(.35,.76,frostNoise(pos*.067)+rock*.19);
+   diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.095,.135,.05),vec3(.25,.16,.052),season),reeds*.77);
+  }
  }
  if(abs(surface-15.)<.1||abs(surface-63.)<.1)diffuseColor.rgb*=.79+.29*seam(dot(pos,vec2(.73,.65))*1.6);
  if(surface>3.5&&surface<4.5){
@@ -288,9 +297,9 @@ mat.onBeforeCompile=s=>{
  }
  // One mask at camera scale. Red asphalt, green stone, blue paint, yellow grates.
  if((abs(surface-4.)<.1||abs(surface-14.)<.1||abs(surface-44.)<.1)&&!offshore&&!routes){
-  vec2 nearUV=(pos-roadNearCenter)/192.;
+  vec2 nearUV=(pos-roadNearCenter)/320.;
   float pixel=length(fwidth(pos));
-  float local=(1.-smoothstep(.31,.49,max(abs(nearUV.x),abs(nearUV.y))))*(1.-smoothstep(.45,1.2,pixel));
+  float local=(1.-smoothstep(.28,.49,max(abs(nearUV.x),abs(nearUV.y))))*(1.-smoothstep(.62,1.55,pixel));
   if(local>.001){
    vec3 masks=texture2D(roadMaterial,nearUV+.5).rgb;
    float valid=max(masks.r,max(masks.g,masks.b));
@@ -399,6 +408,12 @@ mat.onBeforeCompile=s=>{
    chop=mix(chop,ripple*.45,nearby);
    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.041,.135,.158),nearby);
   }
+  // The sheltered lake has a smaller fetch than the open sea.
+  if(offshore&&pos.x>1180.&&pos.x<2070.&&pos.y> -950.&&pos.y<158.){
+   n=normalize(vec3(n.xy*.36,n.z));
+   diffuseColor.rgb*=vec3(.69,.62,.65);
+   chop*=.27;
+  }
   vec3 eye=normalize(sight);
   n=normalize(mix(n,vec3(0.,0.,1.),coastLight.x*(.52+.32*smoothstep(.15,1.3,pixel))));
   vec3 ray=reflect(-eye,n);
@@ -500,7 +515,10 @@ mat.onBeforeCompile=s=>{
   float grit=frostNoise(pos*3.2);
   vec2 wear=wearAt(pos+.09*(grit-.5)).rg;
   snowTint*=1.-wear.r*(.14+.06*grit)-wear.g*(.19+.09*grit);
-  mask*=1.-.09*wear.r-.13*wear.g;
+  // Packed lane troughs retain grey snow between the darker tyre tracks.
+  float rut=wear.r*wear.g;
+  snowTint*=1.-.09*rut;
+  mask*=1.-.14*wear.r-.11*wear.g-rut*(.13+.09*grit);
  }
  if(!offshore&&abs(surface-7.)>.1)diffuseColor.rgb=mix(diffuseColor.rgb,snowTint,mask);
  `).replace('#include <aomap_fragment>',`#include <aomap_fragment>
@@ -510,7 +528,7 @@ mat.onBeforeCompile=s=>{
  if(abs(surface-2.)<.1)skyAccess=mix(skyAccess,1.,.90*mask*smoothstep(.97,.999,slope));
  reflectedLight.indirectDiffuse*=skyAccess;
  // Warm vertical faces only where the shadowed direct sun reaches them.
- reflectedLight.directDiffuse*=1.+goldenLight*(1.-smoothstep(.05,.55,slope))*.23;
+ reflectedLight.directDiffuse*=1.+goldenLight*(1.-smoothstep(.05,.55,slope))*.115;
  // Reuse shadowed Lambert irradiance for a broad painted-metal glint.
  if(roofSheen>.5 && abs(surface-2.)<.1 && slope>.35 && mask<1.){
   vec3 nRoof=normalize(roofNormal)*sign(roofNormal.z);
@@ -574,17 +592,18 @@ mat.onBeforeCompile=s=>{
 const winterPack=winterLayer(scene,uniforms.coverage,shade.patch)
 const buildings=[],regionalTiles=[]
 const interiors=shopMaterial(mat)
-let marinaSeason
+let pondJet
+const marinaSeasons=[]
 function addObject(geometry,data){
  if(data.boatEnds){
   const ends=data.boatEnds,total=ends.length-1
   const keep=Math.min(total,1+Math.floor(Math.random()*5))
-  marinaSeason=ice=>{
+  marinaSeasons.push(ice=>{
    const count=keep+Math.round((total-keep)*(1-T.MathUtils.smoothstep(ice,0,.91)))
    if(geometry.drawRange.count===ends[count])return
    geometry.setDrawRange(0,ends[count])
    renderer.shadowMap.needsUpdate=true
-  }
+  })
  }
  let material=harbourMaterial(mat,data)
  let visibility
@@ -646,6 +665,7 @@ function addObject(geometry,data){
  }else if(data.id||data.openings)occupiedRooms(geometry,data.openings)
  const mesh=new T.Mesh(geometry,material)
  mesh.name=data.label;mesh.userData=data
+ if(data.pondJet)pondJet=mesh
  mesh.receiveShadow=true;mesh.castShadow=data.label!=='Ground'
  if(data.id||data.landmark)buildings.push(mesh)
  if(data.regional){
@@ -833,7 +853,7 @@ function moveCamera(dt){
 // Coordinates stay in the normal orbit controller, including mid-flight handoff.
 const demo=$('demo')
 const stops=Object.keys(presets)
-const oldTownStops=['Town hall','Café Sali','Church','Canal','Kirsti','Marela','Kitukränn','Pinnala','Kalatori','Ruins','Tammela','Naulamäki','Pappilankatu','Courtyards','Kauppakatu','Kuninkaankatu east']
+const openingStops=['Town hall','Café Sali','Church','Canal','Kirsti','Marela','Kitukränn','Pinnala','Kalatori','Ruins','Tammela','Naulamäki','Pappilankatu','Courtyards','Kauppakatu','Kuninkaankatu east','Vesitorni','Kivikylän Areena']
 const visited=['Tori']
 let demoStops=0
 let lastStreet=0,sinceStreet=0,routeGoal=null
@@ -1362,7 +1382,7 @@ function flyNext(){
  if(!choices.length){bag=stops.slice();choices=bag.filter(permitted)}
  // The opening street run is a lead-in, not one of the five visits.
  const oldTownLeft=shot?.oldTownLeft||0
- if(oldTownLeft)choices=choices.filter(n=>oldTownStops.includes(n))
+ if(oldTownLeft)choices=choices.filter(n=>openingStops.includes(n))
  // Prefer destinations ahead of the actual camera motion, including strafes.
  let vx=-sin(yaw),vy=cos(yaw)
  if(shot?.duration){
@@ -1386,7 +1406,7 @@ function flyNext(){
  const due=!oldTownLeft&&sinceStreet>=8
  const mode=oldTownLeft ? 1 : due ? .2 : interlude&&!routeGoal ? Math.random() : 1
  const roam=mode<.10&&reach(from.x,from.y)<.64
- const pool=localAhead.length?localAhead:nearby
+ const pool=oldTownLeft?choices:localAhead.length?localAhead:nearby
  let name=shot?.onward||routeGoal||pick(pool.length&&Math.random()<.88?pool:ahead.length?ahead:choices)
  let next=plan(name)
  if(oldTownLeft)next.oldTownLeft=oldTownLeft-1
@@ -1957,7 +1977,8 @@ function updateLight(){
  uniforms.coverage.value=wx.depth;uniforms.night.value=T.MathUtils.smoothstep(.15-up,0,.18)
  const phase=wx.year,step=T.MathUtils.smoothstep
  uniforms.freeze.value=Math.max(step(phase,10.65,11.5),1-step(phase,2.4,3.55))
- marinaSeason?.(uniforms.freeze.value)
+ for(const update of marinaSeasons)update(uniforms.freeze.value)
+ if(pondJet)pondJet.geometry.setDrawRange(0,uniforms.freeze.value>.18?0:Infinity)
  uniforms.leafCycle.value.set(step(phase,8.05,8.9),Math.max(1-step(phase,4.1,4.85),step(phase,9.25,10)))
  const palette=[.87,.85,.67,.34,.09,0,0,.03,.35,.92,.89,.87,.87],m=Math.floor(phase)
  uniforms.cropTint.value.fromArray(cropYear[m]).lerp(cropEnd.fromArray(cropYear[m+1]),step(phase-m,0,1))
@@ -2210,7 +2231,10 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
    float lod=log2(max(1.,pixelScale));
    vec3 tight=texture2DLodEXT(src,v,2.1+lod).rgb;
    vec3 wide=texture2DLodEXT(src,v,3.55+lod).rgb;
-   c+=night*(1.-smoothstep(.24,.88,c.r))*(warmGlow(tight)*.34+warmGlow(wide)*.52);
+   // Soften broad warm surfaces at both sun crossings, preserving bright lamp cores.
+   float lowSun=(1.-smoothstep(.055,.20,mistSun.z))*smoothstep(-.13,-.035,mistSun.z);
+   float spread=1.-.5*lowSun*(1.-smoothstep(.75,1.35,tight.r));
+   c+=night*spread*(1.-smoothstep(.24,.88,c.r))*(warmGlow(tight)*.34+warmGlow(wide)*.52);
   }
   gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
@@ -2290,7 +2314,7 @@ if(!early&&!['address','view','place','s_day','s_hour','s_sky','s_snow'].some(k=
  shot.intro=true;shot.reverse=false;shot.roll=0
  // Precompute the actual first street pose so the descent can meet it
  // directly, without invoking the inter-POI flight planner.
- const exits=oldTownStops
+ const exits=openingStops
  const entry={central:true,oldTownLeft:5,onward:exits[Math.floor(Math.random()*exits.length)],lead:0}
  streetRun(entry,13876403)
  entry.duration=entry.seconds

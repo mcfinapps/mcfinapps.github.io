@@ -239,13 +239,17 @@ function roadsideLights(add){
   })
  }
  for(const [t,path] of regionalLines){
-  if(!['primary','secondary','tertiary','residential','living_street'].includes(t.highway)||t.bridge||t.tunnel||t.area||t.lit==='no')continue
-  const side=renderedRoad(t,roadProfile(t).width).w*.5+.68
-  const H=t.highway==='residential'||t.highway==='living_street'?4.8:6.7
+  // Include mapped lit trunk roads, notably VT12. Keep poles on the outside
+  // shoulder of the divided road and clear of grade-separated crossings.
+  const trunk=t.highway==='trunk'&&t.lit==='yes'
+  if((!trunk&&!['primary','secondary','tertiary','residential','living_street'].includes(t.highway))||t.bridge||t.tunnel||t.area||t.lit==='no')continue
+  const road=renderedRoad(t,roadProfile(t).width)
+  const side=(road.w*.5+(trunk?1.55:.68))*(trunk&&road.split&&t.oneway!=='-1'?-1:1)
+  const H=trunk?10.5:t.highway==='residential'||t.highway==='living_street'?4.8:6.7
   let next=16
   for(let i=1;i<path.length;i++){
    const [x,y]=path[i-1],dx=path[i][0]-x,dy=path[i][1]-y,len=hypot(dx,dy)
-   for(;next<len;next+=H>6?34:39){
+   for(;next<len;next+=trunk?43:H>6?34:39){
     let a=x+(next*dx-side*dy)/len,b=y+(next*dy+side*dx)/len
     if(roadway(a,b)||obstructed(a,b)){
      a=x+(next*dx+side*dy)/len;b=y+(next*dy-side*dx)/len
@@ -254,10 +258,16 @@ function roadsideLights(add){
     if(hypot(a,b)<68||crowded(a,b))continue
     // Do not seed automatic lampposts in the trench or through a deck.
     if(cycleCuts.some(c=>Math.abs(a-c.x)<19&&Math.abs(b-c.y)<19))continue
-    const z=elevation(a,b)
+    if(trunk&&((Math.abs(a-1238)<19&&Math.abs(b-455)<25)||bridgeWays.some(([,type,,,line])=>{
+     if(line.length<2)return false
+     const [x,y]=line[0],[u,v]=line.at(-1),dx=u-x,dy=v-y
+     const t=T.MathUtils.clamp(((a-x)*dx+(b-y)*dy)/(dx*dx+dy*dy||1),0,1)
+     return hypot(a-x-t*dx,b-y-t*dy)<(type==='trunk'?9:5)
+    })))continue
+    const z=trunk?railGround(a,b):elevation(a,b)
     if(!Number.isFinite(z)||z<waterZ(a))continue
     remember(a,b)
-    fixtures.push([a,b,z+H,H,.74])
+    fixtures.push([a,b,z+H,H,trunk?.98:.74])
     poles.push([a,b,z,H])
    }
    next-=len

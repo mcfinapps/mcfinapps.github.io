@@ -564,12 +564,29 @@ function landmarkDetail(id){
   face('d69c49',p(315.45,-16.65,0),p(315.45,-21.5,0),p(315.45,-21.5,5.2),p(315.45,-16.65,5.2))
  }
  if(id===128246362){
-  point=frame(253,-169,4)
-  for(let [x,y,w,d] of [[0,-7,29,1.65],[-14,1,1.7,15],[14,1,1.7,15],[-7,7,14,1.8],[10,7,9,1.8],[4,10,7,1.5],[1,8,1,4],[7,8,1,4]]){
-   const f=(i,z)=>point(x+(i===1||i===2?1:-1)*w/2,y+(i>=2?1:-1)*d/2,z)
-   for(let j=0;j<4;j++)face('93877a',f(j,-.5),f((j+1)%4,-.5),f((j+1)%4,1.2),f(j,1.2),6)
-   face('797c68',...[0,1,2,3].map(i=>f(i,1.2)))
-  }
+  // The mapped perimeter doubles back along the inside of the masonry.
+  const stone=['938878','938d80','776e62','b5ab93','817d70','9d948b']
+  const walls=[[239.95,-176.8,267.35,-174.9],[267.35,-174.9,266.25,-159.65],
+   [266.25,-159.65,261.4,-160.05],[261.4,-160.05,260.25,-155.64],
+   [260.25,-155.64,254.5,-157.32],[254.5,-157.32,255.45,-160.47],
+   [239.95,-176.8,239.17,-171.93],[238.99,-169.37,238.98,-163.05],
+   [238.98,-163.05,253.55,-162.04],[258.54,-161.51,262.35,-160.8]]
+  walls.forEach(([x,y,u,v],k)=>{
+   const L=hypot(u-x,v-y),Q=point=frame(x,y,Math.atan2(v-y,u-x)/rad)
+   const w=k>=3&&k<=5?1.14:1.52,n=Math.ceil(L/.91)
+   const height=t=>1.15+.22*sin(t*.71+k)+.14*cos(t*1.63)-.36*Math.max(0,1-Math.min(t,L-t))
+   for(let i=0;i<n;i++){
+    const a=i*L/n,b=(i+1)*L/n,h=height((a+b)/2)
+    solid((a+b)/2,0,-.45,b-a,w-.12,h+.34,'69665b')
+    for(let r=0;r<3;r++)for(const side of [-1,1]){
+     const m=i*17+r*7+k*19+side+2
+     const f=(t,l)=>Q(t,side*(w*.5+.054*sin(m+t*2+l)),h*l/3-.01)
+     face(stone[m%6],f(a,r),f(b-.016,r),f(b-.016,r+.94),f(a,r+.94),6)
+    }
+    const edge=(t,d)=>Q(t,d*w*.5,h+.09*sin(4*t+d))
+    for(const d of [-1,1])face(i%4?'979281':'777952',edge(a,d),edge(b,d),Q(b,0,h+.17),Q(a,0,h+.11),6)
+   }
+  })
  }
 }
 function buildWorld(add){for(const step of worldSteps(add)){}}
@@ -853,12 +870,23 @@ function* worldSteps(add,claim=crownSpace()){
  if(!(a>-6&&a<65&&b<119&&b>89)&&!buildings.some(f=>inside(a,b,f[2])))trees.push([a,b,i%4?6+rand()*7:1.5])
  }
  }
+ // 2025 orthophoto canopy rows. Leave the cross streets and canal bridges open.
+ for(const [x,y,dx,dy,n] of [[-185,-54,-1,-9,10],[-207,-82,-1,-9,7],[-349,-50,-2.1,-9,10],[-356,-146,-1,-9,7],[-370,-152,-1,-8,6],[-383,-152,-1,-9,5],[-345,12,1,9,6],[-357,-12,-3,-8,4],[-194,-164,-1,-9,7],[-224,-163,-1,-9,7],[-245,-181,-1,-9,5]]){
+  for(let i=0;i<n;i++){
+   const a=x+i*dx,b=y+i*dy,h=12.8+1.8*sin(a+b)
+   const old=trees.find(t=>hypot(a-t[0],b-t[1])<5)
+   if(old)old[2]=Math.max(old[2]||0,h)
+   else trees.push([a,b,h])
+  }
+ }
+ for(const [x,y,h] of [[232,-160,11],[237,-151,14],[249,-149,13],[267,-149,14],[276,-162,12],[274,-177,11],[260,-187,13],[243,-185,14],[231,-179,11]])trees.push([x,y,h])
  const groups=[],sphere=new T.IcosahedronGeometry(1,1).attributes.position
  const treeWalls=buildings.map(([,t,p])=>{
   const xs=p.map(a=>a[0]),ys=p.map(a=>a[1])
   return [Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys),p]
  })
  for(let [x,y,h=9] of trees){
+ if(x>611&&x<652&&y> -19&&y<24)continue
  if(x>30&&x<155&&Math.abs(y+98+.118*x)<3.05)continue
  h=Math.min(22,h*treeScale(x,y))
  const radius=.5*h+.25
