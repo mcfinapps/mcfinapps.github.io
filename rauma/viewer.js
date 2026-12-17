@@ -979,13 +979,27 @@ function streetRun(s,id){
  const turn=Math.atan2(sin(delta),cos(delta))
  const speed=24,runTime=span/speed,radius=23.3,theta0=Math.atan(24/35)
  const gust=gustTrack(runTime)
- const angle=2*pi-theta0,loopTime=angle*radius/speed
+ const angle=2*pi-theta0,baseTime=angle*radius/speed
+ // Slow the pitch sweep around nadir for larger heading changes. Keep
+ // both the pull-up and the level-out on their original time scale.
+ const extra=2.65*Math.abs(turn)/pi,loopTime=baseTime+extra
+ const nadir=(1.5*pi-theta0)*radius/speed+extra/2
+ // Integrate a smooth pitch-rate reduction with a constant central rate.
+ const ramp=t=>{
+  const q=clamp(t/.96,0,1)
+  return .96*q*q*q*(1-.5*q)+Math.max(0,t-.96)
+ }
+ const phase=t=>{
+  const x=t-nadir+.96+extra/2
+  return clamp((t-extra*(ramp(x)-ramp(x-.96-extra))/(.96+extra))/baseTime,0,1)
+ }
  // Integrate forward velocity in the rotating frame. Rotating a position
  // around the entry point would kick the eye sideways during recovery.
- const heading=u=>a+turn*smooth(u,.39,.84)
+ const halfTurn=.58+extra*.45
+ const heading=t=>a+turn*T.MathUtils.smootherstep(t,nadir-halfTurn,nadir+halfTurn)
  const path=[new T.Vector2(finish,endY)],N=180
  for(let i=0;i<N;i++){
-  const u=(i+.5)/N,b=heading(u),d=radius*angle*cos(theta0+angle*u)/N
+  const t=(i+.5)*loopTime/N,b=heading(t),d=radius*angle*cos(theta0+angle*phase(t))*(phase((i+1)*loopTime/N)-phase(i*loopTime/N))
   path.push(path[i].clone().add(new T.Vector2(-sin(b)*d,cos(b)*d)))
  }
  Object.assign(s,{street:true,kind:road[1].name,a,r,x:start-r*sin(a),y:y+r*cos(a),z:base+dropStart-r*Math.tan(.26),
@@ -1019,16 +1033,16 @@ function streetRun(s,id){
   pitch=(s.central?.19*dive:.26*dive+.42*sin(pi*dive))-.022*(1-dive)-(theta0-.022)*pull
   s.roll=bankCorrection+bank*((s.central?0:.12*sin(2*pi*dive))+(entryRoll||barrel?2*pi*rollPhase:0))
   if(sec>=runTime){
-   const u=clamp((sec-runTime)/loopTime,0,1),theta=theta0+angle*u
+   const elapsed=clamp(sec-runTime,0,loopTime),u=phase(elapsed),theta=theta0+angle*u
    const exit=Math.max(0,sec-runTime-loopTime)*speed
-   yaw=heading(u)
-   const k=Math.min(N-1,Math.floor(u*N)),p=path[k].clone().lerp(path[k+1],u*N-k)
+   yaw=heading(elapsed)
+   const index=elapsed*N/loopTime,k=Math.min(N-1,Math.floor(index)),p=path[k].clone().lerp(path[k+1],index-k)
    x=p.x-exit*sin(yaw);y=p.y+exit*cos(yaw)
    z=ground+low+12+radius*(cos(theta0)-cos(theta))+39*smooth(u,.025,.5)
    // Round off angular velocity before the level outbound tangent.
    const v=clamp((u-.88)/.12,0,1)
    pitch=-theta-angle*.12*v*v*(1-v)+.095*smooth(u,.75,1)
-   if(u===1)pitch+=2*pi
+   if(elapsed===loopTime)pitch+=2*pi
   }
   distance=r
   target.set(x-r*cos(pitch)*sin(yaw),y+r*cos(pitch)*cos(yaw),z-r*sin(pitch))
