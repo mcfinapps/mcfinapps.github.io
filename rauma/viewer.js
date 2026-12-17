@@ -982,24 +982,52 @@ function streetRun(s,id){
  const angle=2*pi-theta0,baseTime=angle*radius/speed
  // Slow the pitch sweep around nadir for larger heading changes. Keep
  // both the pull-up and the level-out on their original time scale.
- const extra=2.65*Math.abs(turn)/pi,loopTime=baseTime+extra
- const nadir=(1.5*pi-theta0)*radius/speed+extra/2
- // Integrate a smooth pitch-rate reduction with a constant central rate.
- const ramp=t=>{
-  const q=clamp(t/.96,0,1)
-  return .96*q*q*q*(1-.5*q)+Math.max(0,t-.96)
+ const extra=2.65*Math.abs(turn)/pi
+ const crest=(pi-theta0)*radius/speed,fallTime=baseTime+extra-crest
+ // Ballistic descent with quadratic drag. Only restore vertical thrust
+ // as the nose rises out of the dive. Integrate once per planned run.
+ const gravity=9.81,terminal=20,steps=360,dt=fallTime/steps
+ const fall=[0]
+ for(let i=0;i<steps;i++){
+  const t=(i+.5)*dt
+  const down=terminal*Math.tanh(gravity*t/terminal)
+  fall.push(fall[i]+dt*down*smooth(fallTime-t,0,1.42))
+ }
+ // Budget enough climb for this turn while keeping the original exit altitude.
+ const lift=39+radius*(cos(theta0)-1)+fall[steps]
+ const launch=24*speed/35,boost=24,attack=.62,coast=1.65
+ const apex=(lift+.5*((boost-launch)*attack+boost*coast))/boost
+ const loopTime=apex+fallTime
+ const nadir=apex+pi*.5*radius/speed+extra/2
+ // Integrate smooth pitch-rate changes so the camera crosses the
+ // inverted position at the same angular speed on both sides.
+ const integral=(t,d)=>{
+  const q=clamp(t/d,0,1)
+  return d*q*q*q*(1-.5*q)+Math.max(0,t-d)
  }
  const phase=t=>{
+  if(t<apex){
+   const slow=(apex-crest)/(apex-.62)
+   return (t-slow*(integral(t,.62)-integral(t-apex+.62,.62)))/baseTime
+  }
   const x=t-nadir+.96+extra/2
-  return clamp((t-extra*(ramp(x)-ramp(x-.96-extra))/(.96+extra))/baseTime,0,1)
+  return clamp((t-apex+crest-extra*(integral(x,.96)-integral(x-.96-extra,.96))/(.96+extra))/baseTime,0,1)
+ }
+ const altitude=t=>{
+  if(t<apex)return launch*t+(boost-launch)*integral(t,attack)-boost*integral(t-apex+coast,coast)
+  const f=clamp((t-apex)/dt,0,steps),i=Math.min(steps-1,Math.floor(f))
+  return lift-fall[i]-(f-i)*(fall[i+1]-fall[i])
  }
  // Integrate forward velocity in the rotating frame. Rotating a position
  // around the entry point would kick the eye sideways during recovery.
  const halfTurn=.58+extra*.45
  const heading=t=>a+turn*T.MathUtils.smootherstep(t,nadir-halfTurn,nadir+halfTurn)
- const path=[new T.Vector2(finish,endY)],N=180
+ const path=[new T.Vector2(finish,endY)],N=360
  for(let i=0;i<N;i++){
-  const t=(i+.5)*loopTime/N,b=heading(t),d=radius*angle*cos(theta0+angle*phase(t))*(phase((i+1)*loopTime/N)-phase(i*loopTime/N))
+  const step=loopTime/N,t=(i+.5)*step,b=heading(t)
+  const vz=(altitude((i+1)*step)-altitude(i*step))/step
+  const horizontal=Math.sqrt(Math.max(0,27.5**2-vz*vz))
+  const d=clamp(speed*cos(theta0+angle*phase(t)),-horizontal,horizontal)*step
   path.push(path[i].clone().add(new T.Vector2(-sin(b)*d,cos(b)*d)))
  }
  Object.assign(s,{street:true,kind:road[1].name,a,r,x:start-r*sin(a),y:y+r*cos(a),z:base+dropStart-r*Math.tan(.26),
@@ -1038,7 +1066,7 @@ function streetRun(s,id){
    yaw=heading(elapsed)
    const index=elapsed*N/loopTime,k=Math.min(N-1,Math.floor(index)),p=path[k].clone().lerp(path[k+1],index-k)
    x=p.x-exit*sin(yaw);y=p.y+exit*cos(yaw)
-   z=ground+low+12+radius*(cos(theta0)-cos(theta))+39*smooth(u,.025,.5)
+   z=ground+low+12+altitude(elapsed)
    // Round off angular velocity before the level outbound tangent.
    const v=clamp((u-.88)/.12,0,1)
    pitch=-theta-angle*.12*v*v*(1-v)+.095*smooth(u,.75,1)
