@@ -150,26 +150,36 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
   }
  }
  let destination=null,lastAttach=-Infinity
- function update(cam,target,now,approach=false){
-  if(!approach)destination=null
+ function update(cam,target,now,approach=false,landing=false){
+  if(destination&&!approach){
+   destination.until??=now+3000
+   if(now>=destination.until)destination=null
+  }
   if(now-last>180){
    const x=cam.x,y=cam.y
    const lead=new T.Vector2(x,y).sub(previous).multiplyScalar(1100/(now-last)).clampLength(0,490)
    previous.set(x,y);last=now
    for(const e of entries){
     const dist=(a,b)=>hypot(e.x-a,e.y-b)
-    e.score=Math.min(dist(x,y),dist(target.x,target.y)+65,dist(x+lead.x,y+lead.y)+95)
+    const here=Math.min(dist(x,y),dist(target.x,target.y)+65,dist(x+lead.x,y+lead.y)+95)
+    e.score=here
     if(destination){
-     const d=Math.min(dist(destination.x,destination.y),dist(destination.ex,destination.ey))
-     e.score=Math.min(e.score,d*.82+24)
+     // Reserve the inner destination ring through download, build and GPU upload.
+     const d=e.arrivalDistance
+     e.score=Math.min(here,d<640?d*.42:d*.86+35)
     }
-    e.retire=e.score>1760||cam.z>2200
+    if(e.meshes&&now<e.keepUntil)e.score=Math.min(e.score,550)
+   }
+   entries.sort((a,b)=>a.score-b.score)
+   const capacity=destination?72:60
+   for(let i=0;i<entries.length;i++){
+    const e=entries[i]
+    e.retire=i>=capacity||e.score>1760||cam.z>2200
+    // Release evicted worker results too, or all six preparation slots can stall.
     if(e.retire){
      e.pending?.abort();e.ready=e.parts=null
     }
    }
-   entries.sort((a,b)=>a.score-b.score)
-   for(const e of entries.slice(destination?72:60))e.retire=true
    queue=entries.slice(0,destination?54:44).filter(e=>e.score<1430&&cam.z<1800)
    run()
   }
@@ -179,11 +189,11 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
   prepare()
   const e=entries.find(o=>o.ready&&!o.retire&&(!online||o.parts))
   const center=uniforms.roadNearCenter?.value
-  if(center&&update.dirty&&!approach&&(now-(update.paintTime||0)>500||!e)){
+  if(center&&update.dirty&&(!approach||landing)&&(now-(update.paintTime||0)>500||!e)){
    center.set(Infinity,Infinity);update.paintTime=now;update.dirty=false
   }
   // Keep the worker busy while spacing out GPU uploads during transit.
-  if(!e||approach&&now-lastAttach<(online?52:105))return
+  if(!e||approach&&now-lastAttach<(online?(e.arrivalDistance<640?30:60):105))return
   lastAttach=now
   const group=e.ready;e.ready=null
   const begin=spills.length
@@ -212,15 +222,15 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
  }
  // Aim the download queue at the arrival, without retiring the
  // departure while it is still visible. The same worker prepares both.
- update.prefetch=(p,eye=p)=>{
-  destination={x:p.x,y:p.y,ex:eye.x,ey:eye.y}
-  const dist=e=>Math.min(hypot(e.x-p.x,e.y-p.y),hypot(e.x-eye.x,e.y-eye.y))
-  for(const e of entries)e.arrivalDistance=dist(e)
-  const near=entries.slice().sort((a,b)=>a.arrivalDistance-b.arrivalDistance).slice(0,20)
-  for(const e of near)e.retire=false
-  for(const e of near)e.score=Math.min(e.score??Infinity,dist(e))
-  entries.sort((a,b)=>a.score-b.score)
-  queue=near;run()
+ update.prefetch=(p,eye,now)=>{
+  destination={}
+  const keep=now+5000
+  for(const e of entries){
+   if(e.meshes&&e.score<740)e.keepUntil=keep
+   e.arrivalDistance=Math.min(hypot(e.x-p.x,e.y-p.y),hypot(e.x-eye.x,e.y-eye.y))
+  }
+  // Rescore immediately, keeping the previous velocity sample bounded.
+  last=-Infinity
  }
  update.stats=()=>entries.filter(e=>e.meshes).length+" / "+entries.length+" district tiles resident"
  return update

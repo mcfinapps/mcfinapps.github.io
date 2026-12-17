@@ -1478,7 +1478,7 @@ function flyNext(){
   }
   yaw=pose[0];pitch=pose[1];distance=pose[2];target.copy(pose[3]);shot.roll=pose[4]
  }
- flight={velocity,spin,name,next,x,y,z,eye,end,focus,dx,dy,path,long,high,bearing,
+ flight={departureFocus:target.clone(),velocity,spin,name,next,x,y,z,eye,end,focus,dx,dy,path,long,high,bearing,
   startYaw:yaw,startPitch:pitch,startD:distance,time:0,duration,
   lift:clamp(peak-(eye.z+end.z)*.5,0,length*.21),lead:1.55,
   cruiseYaw:yaw+wrap(bearing-yaw),exitTurn:wrap(next.a-bearing)}
@@ -1978,7 +1978,7 @@ function mistField(stands){
  map.needsUpdate=true
  return map
 }
-const blur={grove:{value:null},dawn:{value:0},mistSun:air.solar,windTime:air.elapsed,
+const blur={ice:uniforms.freeze,canalView:{value:false},grove:{value:null},dawn:{value:0},mistSun:air.solar,windTime:air.elapsed,
  eyeWorld:{value:camera.matrixWorld},invProj:{value:camera.projectionMatrixInverse},softSwitch:{value:0},distanceStrength:{value:0},airTint:air.horizon,airDensity:{value:0},night:uniforms.night,clearLens:{value:false},nearPlane:{value:camera.near},src:{value:buffer.texture},depthMap:{value:buffer.depthTexture},
  texel:{value:new T.Vector2()},focusDistance:{value:1},mini:{value:0},pixelScale:{value:1}}
 resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
@@ -1989,6 +1989,8 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
  uniform float softSwitch,distanceStrength,nearPlane,focusDistance,mini,pixelScale,night;
  uniform bool clearLens;
  uniform mat4 eyeWorld,invProj;
+ uniform float ice;
+ uniform bool canalView;
  uniform float dawn,windTime;
  uniform vec3 mistSun;
  uniform sampler2D grove;
@@ -2031,6 +2033,51 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
    float luma=dot(c,vec3(.2126,.7152,.0722));
    // Preserve the shared fog endpoint when the landscape is already fully faded.
    c=mix(mix(c,vec3(luma),veil*.36*(1.-smoothstep(2300.,7800.,d))),airTint,veil);
+  }
+  // Reflect nearby on-screen banks in the canal. The scene depth rejects
+  // foreground objects. Offscreen rays fall back to the existing sky shader.
+  if(canalView&&d<180.&&ice<1.){
+   vec3 viewRay=(invProj*vec4(v*2.-1.,0.,1.)).xyz;
+   vec3 ray=mat3(eyeWorld)*viewRay;
+   vec3 water=eyeWorld[3].xyz+ray*d;
+   float level=max(0.,2.15+.001*water.x+.00033*min(0.,water.x+500.))-6.13;
+   float grazing=1.-smoothstep(.26,.82,-normalize(ray).z);
+   if(abs(water.z-level)<.055&&grazing>0.&&ray.z<0.){
+    vec2 p=water.xy;
+    float t=windTime*.43;
+    float ripple=sin(dot(p,vec2(.65,.39))+t+sin(.22*p.y))+.4*sin(1.7*p.x-.81*p.y-t);
+    vec3 n=normalize(vec3(.009*ripple,.013*cos(.31*p.x+.88*p.y-t),1.));
+    vec3 bounce=reflect(normalize(ray),n)*mat3(eyeWorld);
+    vec2 scale=.5/vec2(invProj[0].x,invProj[1].y);
+    float lastT=0.;
+    for(int i=1;i<=12;i++){
+     float reach=.54*float(i*i);
+     vec3 q=viewRay*d+bounce*reach;
+     if(q.z>=-.2)break;
+     vec2 st=.5-scale*q.xy/q.z;
+     vec2 edge=min(st,1.-st);
+     if(min(edge.x,edge.y)<=0.)break;
+     float depth=texture2DLodEXT(depthMap,st,0.).r;
+     float sceneZ=nearPlane*14500./(14500.*(1.-depth)+nearPlane*depth);
+     if(-q.z>sceneZ){
+      float lo=lastT,hi=reach;
+      for(int j=0;j<3;j++){
+       float mid=.5*(lo+hi);
+       q=viewRay*d+bounce*mid;
+       st=.5-scale*q.xy/q.z;
+       depth=texture2DLodEXT(depthMap,st,0.).r;
+       sceneZ=nearPlane*14500./(14500.*(1.-depth)+nearPlane*depth);
+       if(-q.z>sceneZ)hi=mid;else lo=mid;
+      }
+      float confidence=(1.-smoothstep(.6,3.,abs(-q.z-sceneZ)))*smoothstep(.0,.09,min(edge.x,edge.y));
+      float fade=(1.-smoothstep(65.,110.,eyeWorld[3].z))*(1.-smoothstep(80.,180.,d))*(1.-smoothstep(48.,78.,reach))*(1.-ice);
+      vec3 reflection=texture2DLodEXT(src,st,1.65+.45*abs(ripple)).rgb;
+      c=mix(c,reflection,.36*grazing*confidence*fade);
+      break;
+     }
+     lastT=reach;
+    }
+   }
   }
   // Sample only the last stretch of air in front of visible woodland.
   if(dawn>0. && d>110. && d<4200.){
@@ -2091,7 +2138,9 @@ function renderView(fast){
  const solar=air.solar.value,stepMist=T.MathUtils.smoothstep
  blur.dawn.value=blur.grove.value&&$('mode').value==='color'?
   stepMist(solar.x,0,.4)*stepMist(solar.z,-.075,.025)*(1-stepMist(solar.z,.09,.29))*(1-.65*wx.cloud):0
- if(!dome.visible||(!fast&&!blur.dawn.value&&blur.clearLens.value&&uniforms.night.value<.001)){renderer.render(scene,camera);return}
+ const eye=camera.position
+ blur.canalView.value=eye.z<115&&eye.x> -1960&&eye.x<970&&eye.y> -440&&eye.y<520&&uniforms.freeze.value<1&&$('mode').value==='color'
+ if(!dome.visible||(!fast&&!blur.canalView.value&&!blur.dawn.value&&blur.clearLens.value&&uniforms.night.value<.001)){renderer.render(scene,camera);return}
  const {width:w,height:h}=canvas
  const tiny=lens.value==='tiny'
  // Reduce the scene pass on high-DPI displays. Keep at least one pixel per CSS pixel.
@@ -2263,19 +2312,20 @@ function animate(now){
  uniforms.broadFade.value=ease(now-broadReady,0,1150)
  // Resolve full resolution before the handoff, easing the extra sharpness in.
  blur.softSwitch.value=fast ? .54*(flight.time<.32 ? ease(flight.time,0,.32) : left<.9 ? ease(left,.06,.9) : 0) : 0
- if(fast&&!flight.prefetched&&flight.time>.65){
+ if(fast&&!flight.prefetched){
   flight.prefetched=true
-  updateTiles.prefetch(flight.focus,flight.end)
+  updateTiles.prefetch(flight.focus,flight.end,now)
  }
- if(fast&&!flight.midReady&&flight.duration-flight.time<2.65){
+ if(fast&&!flight.midReady&&left<4.2&&flight.time>1.5){
   refreshRoads(flight.end,flight.focus,'mid')
   flight.midReady=true
- }else if(fast&&!flight.painted&&flight.duration-flight.time<1.38){
+ }else if(fast&&!flight.painted&&left<2.6&&flight.time>2){
   refreshRoads(flight.end,flight.focus,'near')
   flight.painted=true
  }
  uniforms.poolBlend.value=Math.min(1,uniforms.poolBlend.value+dt/1.35)
- updateTiles(camera.position,target,now,fast)
+ updateTiles(camera.position,target,now,fast,fast&&left<2.4)
+ if(fast&&flight.painted&&!Number.isFinite(uniforms.roadNearCenter.value.x))refreshRoads(flight.end,flight.focus,'near')
  if(!fast)refreshRoads(camera.position,target)
  if(!cruise||now-(flight.forestTick||0)>100){
   if(fast)flight.forestTick=now
@@ -2304,11 +2354,18 @@ function animate(now){
   const gap=sphere.center.distanceTo(camera.position)-sphere.radius
   m.visible=(!dome.visible||gap<horizon)&&(!m.userData.detail||gap<1000)
  }
- // Departure fades on the cached map. Capture an arrival map while
- // its contribution is zero, then bring it back before the orbit begins.
- const shadowGain=fast?1-ease(flight.time,0,.92)+1-ease(left,.09,1.95):1
- if(fast&&left>2.05)shade.cruise(now,shadowGain)
- else shade.update(target,surfaceElevation(target.x,target.y),now,camera.position.distanceTo(target)*uniforms.dayContrast.value,shadowGain)
+ // Keep short hops continuously shaded. On longer flights hold the cached
+ // departure until clear of the launch, then warm the arrival before landing.
+ const shadowRange=camera.position.distanceTo(target)*uniforms.dayContrast.value
+ if(fast&&flight.duration>=10&&left>4.5){
+  const away=camera.position.distanceTo(flight.launchEye??=camera.position.clone())
+  const fade=Math.max(ease(flight.time,2.7,5.4)*ease(away,12,72),1-ease(left,4.5,6.8))
+  shade.cruise(now,1-fade)
+ }else{
+  const gain=fast&&flight.duration>=10?1-ease(left,1.15,4.5):1
+  const anchor=fast?flight.departureFocus.clone().lerp(target,ease(flight.time,0,Math.min(3,flight.duration*.6))):target
+  shade.update(anchor,surfaceElevation(anchor.x,anchor.y),now,shadowRange,gain)
+ }
  renderView(fast&&flight.time>.32&&left>.9);frames++
  if(first){
   firstDraw=now
