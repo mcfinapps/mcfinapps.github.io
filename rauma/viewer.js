@@ -498,7 +498,11 @@ mat.onBeforeCompile=s=>{
  }
  if(!offshore&&abs(surface-7.)>.1)diffuseColor.rgb=mix(diffuseColor.rgb,snowTint,mask);
  `).replace('#include <aomap_fragment>',`#include <aomap_fragment>
- reflectedLight.indirectDiffuse*=readVisibility(worldP,visibilityAO,surface);
+ // On large flat caps a dark parapet sample spans the entire triangle.
+ // Snow fills these creases. Keep directional shadows from taller wings.
+ float skyAccess=readVisibility(worldP,visibilityAO,surface);
+ if(abs(surface-2.)<.1)skyAccess=mix(skyAccess,1.,.90*mask*smoothstep(.97,.999,slope));
+ reflectedLight.indirectDiffuse*=skyAccess;
  // Warm vertical faces only where the shadowed direct sun reaches them.
  reflectedLight.directDiffuse*=1.+goldenLight*(1.-smoothstep(.05,.55,slope))*.23;
  // Reuse shadowed Lambert irradiance for a broad painted-metal glint.
