@@ -1,0 +1,438 @@
+function renderedRoad(t,width){
+  const major=['trunk','primary','secondary','tertiary'].includes(t.highway)
+  const split=t.oneway==='yes'||t.oneway==='-1'
+  const lanes=Math.min(5,parseInt(t.lanes)||((major&&!split)||t.name==='Nortamonkatu'?2:1))
+  if(t.name==='Hakunintie'&&split&&!t.lanes&&!t.width&&t.highway==='trunk'&&t.shoulder==='no')return {major,split,lanes:1,avenue:false,w:4.3}
+  const avenue=t.name==='Vähämaanpuisto'&&split
+  const w=Math.min(28,Math.max(.7,t.highway==='track'&&!t.width?3:avenue?6.24:!t.width&&t.lanes?Math.max(lanes*3.25,lanes===1?(t.junction?5.8:4):6.5):width))
+  // The two loops have bidirectional stems and one-way forks.
+  if(t.highway==='trunk_link'&&!t.width&&t.vt8loop)return {major:true,split,lanes:split?lanes:Math.max(2,lanes),avenue,w:split?Math.max(4.55,w):Math.max(7.2,w)}
+  return {major,split,lanes,avenue,w:!t.width&&t.highway==='trunk'?Math.max(w,split?lanes*3.55+.65:8.7):w}
+}
+// Fixed memory clipmaps. All levels share metre coordinates and the same vector paths.
+function groundLOD(image,uniforms,renderer){
+ const colors={parking:'#959490',pitch:'#729454',track:'#ae6349',green:'#94b760',tee:'#84aa54',bunker:'#d6c499',fairway:'#789b4c',beach:'#decb9f'}
+ // A bridge and the two connecting roads must share a dash origin.
+ const joints=new Map()
+ for(const [id,type,,,path] of (typeof bridgeWays==="undefined"?[]:bridgeWays)){
+  if(!['trunk','secondary','tertiary'].includes(type))continue
+  const a=path[0],b=path.at(-1),length=Math.hypot(b[0]-a[0],b[1]-a[1])
+  joints.set(String(a),{id,station:0,type})
+  joints.set(String(b),{id,station:length,type})
+ }
+ const winter=[],layers=[],crossed=new Set()
+ for(const [t,p] of regionalLines){
+  if(t.bridge)continue // Deck geometry carries the upper route.
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity
+  const path=new Path2D()
+  for(const [x,y] of p){
+   x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1)
+  }
+  path.moveTo(...p[0])
+  for(let i=1;i<p.length;i++){
+   const a=p[i-1],b=p[i]
+   if(t.junction!=='roundabout'){path.lineTo(...b);continue}
+   // Interpolate through surveyed nodes, including the wrap of closed rings.
+   const closed=p[0][0]===p.at(-1)[0]&&p[0][1]===p.at(-1)[1]
+   const prev=p[i-2]||(closed?p.at(-2):a),next=p[i+1]||(closed?p[1]:b)
+   const handle=(q,r,s)=>{
+    const k=Math.min(1.6,Math.hypot(a[0]-b[0],a[1]-b[1])/3)/Math.max(.001,Math.hypot(r[0]-s[0],r[1]-s[1]))
+    return [q[0]+(r[0]-s[0])*k,q[1]+(r[1]-s[1])*k]
+   }
+   path.bezierCurveTo(...handle(a,b,prev),...handle(b,a,next),...b)
+  }
+  function paint(order,color,width=0,mask='#000',line=path,dash=[],phase=0){
+   layers.push({order,color,width,path:line,mask,dash,phase,x0,x1,y0,y1})
+  }
+  if(t.cover){
+   const crops=t.cover==='farmland',garden=t.cover==='allotments'
+   if(t.cover==='bare_rock'){
+    // All markings are generated once in map metres. Clip them before roads.
+    const shore=x0<-1900,dir=(shore?34:-22)*Math.PI/180
+    let seed=(Math.abs(Math.round(x0*73+y0*13))%2147483646)+1
+    const random=()=>((seed=seed*16807%2147483647)/2147483647)
+    paint(shore?1.2:-3.9,shore?'#97938ef2':'#7f794fcc')
+    const moss=new Path2D(),stone=new Path2D(),joints=new Path2D()
+    for(let i=0;i<Math.min(1300,(x1-x0)*(y1-y0)/13);i++){
+     const x=x0+(x1-x0)*random(),y=y0+(y1-y0)*random()
+     const blob=random()<(shore?.17:.54)?moss:stone
+     const rx=1+random()*5,ry=.5+random()*2
+     for(let j=0;j<10;j++){
+      const a=j*Math.PI/5,h=rx*Math.cos(a)*(.65+.55*random()),v=ry*Math.sin(a)*(.65+.55*random())
+      const u=x+h*Math.cos(dir)-v*Math.sin(dir),b=y+h*Math.sin(dir)+v*Math.cos(dir)
+      if(!j)blob.moveTo(u,b);else blob.lineTo(u,b)
+     }
+     blob.closePath()
+     if(random()<.37){
+      joints.moveTo(x,y)
+      for(let j=1;j<=4;j++)joints.lineTo(x+j*1.6*Math.cos(dir),y+j*1.6*Math.sin(dir)+random()*.64)
+     }
+    }
+    for(const [shape,col,w] of [[stone,'#c7c5be42',0],[moss,'#686d3963',0],[joints,'#413e388f',.105]]){
+     paint(shore?1.3:-3.8,col,w,'#000',shape);layers.at(-1).clip=path
+    }
+    continue
+   }
+   const tint={sand:'#d5be91d9',heath:'#807746ac',wetland:'#64724bbb',scrub:'#546532aa',grassland:'#94a161aa',park:'#73854d59',garden:'#89945673',grass:'#8d9f59ab',meadow:'#a2a162b8',farmyard:'#ac9579b0',play:'#ceaf86ad',allotments:'#817447bb'}
+   paint(t.cover==='park'?-5:-4,crops?['#b4a062df','#b9ac73d9','#94994bd9','#ada456df','#9c995bda'][t.tone]:tint[t.cover])
+   if(crops||garden){
+    const rows=new Path2D(),r=Math.hypot(x1-x0,y1-y0)/2+1
+    const c=Math.cos(t.dir*Math.PI/180),s=Math.sin(t.dir*Math.PI/180)
+    for(let i=-r;i<r;i+=garden?4:6+t.tone*.5){
+     const x=(x0+x1)/2-i*s,y=(y0+y1)/2+i*c
+     rows.moveTo(x-r*c,y-r*s);rows.lineTo(x+r*c,y+r*s)
+    }
+    paint(-3,garden?'#4d6d3ac0':'#58582a35',garden?2.8:1.04,'#000',rows)
+    layers.at(-1).clip=path
+    paint(-2,'#6070429a',1.8)
+   }
+   continue
+  }
+  if(colors[t]){paint(t==='fairway'||t==='track'?0:1,colors[t]);continue}
+  if(t==='rail'){paint(2,'#746a60',3.3);continue}
+  if(t.highway==='trunk_link'&&x0>1000&&x1<1400&&y0>285&&y1<630)t.vt8loop=true
+  const {kind,width,loose,stone,left,right}=roadProfile(t)
+  const walk=kind==='walk'||kind==='cycle',track=loose||t.highway==='track'
+  const {major,split,lanes,avenue,w}=renderedRoad(t,width)
+  const fill=track?'#baa88b':stone?'#a29b92':walk?(kind==='cycle'?'#929192':'#bcb4a5'):major?'#76777a':'#858486'
+  const material=track?'#808000':stone||kind==='walk'?'#0f0':'#f00'
+  if(t.area==='yes'){paint(3,fill,0,material);continue}
+  const shifted=d=>{
+   const line=new Path2D()
+   for(let i=0;i<p.length;i++){
+    const [x,y]=p[i],a=p[Math.max(0,i-1)],b=p[Math.min(i+1,p.length-1)]
+    const k=d/(Math.hypot(b[0]-a[0],b[1]-a[1])||1)
+    line.lineTo(x-(b[1]-a[1])*k,y+(b[0]-a[0])*k)
+   }
+   return line
+  }
+  const express=t.highway==='trunk'||t.highway==='trunk_link'
+  if(express&&!t.junction&&!t.tunnel){
+   // A grass batter, recessed swale and gravel shoulder below every paved path.
+   const swale=split?2.45:3.75
+   paint(2.11,'#788849',w+2*swale+.8)
+   paint(2.12,'#61733e',w+2*swale)
+   paint(2.13,'#455933',w+1.58*swale)
+   paint(2.14,'#81914f',w+1.16*swale)
+   paint(2.15,'#a09d8c',w+1.38)
+  }
+  // Red encodes compaction, green is extra wear in tyre paths.
+  const stroke=(order,path,width,color)=>winter.push({order,path,width,color,x0,x1,y0,y1,dash:[],phase:0})
+  stroke(walk||track?0:1,path,w*.92,walk?'#680000':track?'#480000':'#ff0000')
+  if(!walk&&!track&&w>=2.4){
+   const count=t.junction&&!t.lanes?1:!split&&!t.lanes&&w>=4.9?2:Math.max(1,lanes)
+   const span=w/count
+   for(let i=0;i<count;i++)for(const side of [-1,1]){
+    const tyre=shifted((i+.5-count/2)*span+side*Math.min(.78,span*.28))
+    stroke(2,tyre,.66,'#ff5600')
+    stroke(3,tyre,.31,'#ffff00')
+   }
+  }
+  if(!walk&&!track&&!t.junction){
+   for(const side of [-1,1])if(side>0?left:right)
+    paint(3,'#bdb7ad',1.73,'#0f0',shifted(side*(w/2+.83)))
+   if(avenue)paint(7.5,'#997d70',.94,'#0f0',shifted(w/2+.35))
+  }
+  paint(walk?4:6,walk?'#928976':track?'#aa997b':'#b4aea6',w+(walk?.32:.56),'#0f0')
+  if(!walk&&!track)paint(6.5,'#615f5d',w+.17,'#f00')
+  paint(walk?5:7,fill,w,material)
+  if(track&&!walk){
+   // Compacted wheel strips leave a lighter, irregular gravel crown.
+   for(const side of [-1,1])paint(8,'#68533746',.43,'#808000',shifted(side*Math.min(.8,w*.27)))
+  }
+  if(walk||track||stone||t.junction)continue
+  const dist=[0],gaps=[]
+  for(let i=1;i<p.length;i++)dist.push(dist[i-1]+Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]))
+  const total=dist.at(-1)
+  if(total<.1)continue
+  for(const i of t.joins||[])gaps.push([dist[i]-5.1,dist[i]+5.1])
+  for(const i of t.zebra||[]){
+   const [x,y]=p[i],a=p[Math.max(0,i-1)],b=p[Math.min(i+1,p.length-1)]
+   gaps.push([dist[i]-2.45,dist[i]+2.45])
+   const key=x+','+y
+   if(crossed.has(key)||w<3.1)continue
+   crossed.add(key)
+   const theta=Math.atan2(b[1]-a[1],b[0]-a[0]),C=Math.cos(theta),S=Math.sin(theta)
+   const bars=new Path2D(),n=Math.max(3,Math.floor(w/.94))
+   for(let j=0;j<n;j++){
+    const d=w*((j+.5)/n-.5)
+    bars.moveTo(x-1.6*C-d*S,y-1.6*S+d*C);bars.lineTo(x+1.6*C-d*S,y+1.6*S+d*C)
+   }
+   paint(11,'#e5e3d8',.49,'#00f',bars)
+  }
+  const minor=kind==='limited'||(!major&&!t.lanes&&t.name!=='Nortamonkatu')||w<4.8
+  // Keep distance along bends, clipping stripes back from junctions.
+  const ranges=[]
+  let start=0
+  for(const [a,b] of gaps.sort((a,b)=>a[0]-b[0])){
+   if(a>start)ranges.push([start,a])
+   start=Math.max(start,b)
+  }
+  if(total>start)ranges.push([start,total])
+  // Split once at the end of each bridge approach. All lines then use lane().
+  const startJoint=joints.get(String(p[0])),endJoint=joints.get(String(p.at(-1)))
+  const first=startJoint?.type===t.highway?startJoint:null
+  const last=endJoint?.type===t.highway?endJoint:null
+  const cuts=[0,total]
+  if(first&&total>24)cuts.push(Math.min(24,last?total/2:total))
+  if(last&&total>24)cuts.push(Math.max(total-24,first?total/2:0))
+  cuts.sort((a,b)=>a-b)
+  for(const [low,high] of ranges)for(let k=1;k<cuts.length;k++){
+   const lo=Math.max(cuts[k-1],low),hi=Math.min(cuts[k],high)
+   const startMatch=first&&k===1
+   const joint=startMatch?first:k===cuts.length-1?last:null
+   const bridgeId=joint?.id
+   if(hi-lo<1)continue
+   const points=[]
+   for(let i=1;i<p.length;i++){
+    const len=dist[i]-dist[i-1]
+    if(len<.01||dist[i]<=lo||dist[i-1]>=hi)continue
+    const a=p[i-1],b=p[i],dx=(b[0]-a[0])/len,dy=(b[1]-a[1])/len
+    for(const s of [Math.max(0,lo-dist[i-1]),Math.min(len,hi-dist[i-1])])
+     points.push([a[0]+s*dx,a[1]+s*dy,dx,dy])
+   }
+   const lane=d=>{
+    const line=new Path2D()
+    for(const [x,y,u,v] of points)line.lineTo(x-v*d,y+u*d)
+    return line
+   }
+   if(minor){
+    const paths=w>=5&&!split&&kind==='car'?2:1
+    for(const side of [-1,1]){
+     paint(8,'#473f372e',.17,'#f00',lane(side*(w*.5-.13)))
+     if((left||right)&&w>3.8&&hi-lo>10)
+      paint(9,'#514f4c',.26,'#ff0',lane(side*(w*.5-.23)),[.49,37],lo+side*7)
+     for(let j=0;j<paths;j++){
+      const d=(j+.5-paths/2)*w/paths+side*Math.min(.72,w*.23)
+      paint(8,'#302f3314',.39,'#f00',lane(d))
+     }
+    }
+    continue
+   }
+   // OSM turn:lanes runs left to right in the direction of travel.
+   if(t['turn:lanes']&&hi-lo>10&&hi>=total-10){
+    const arrows=t['turn:lanes'].split('|')
+    const [x,y,u,v]=points.at(-1)
+    arrows.forEach((dir,j)=>{
+     if(!['through','left','right'].includes(dir)||j>=lanes)return
+     const offset=w*(.5-(j+.5)/lanes)
+     const pt=(a,b)=>[x+u*(a-6)-v*(offset+b),y+v*(a-6)+u*(offset+b)]
+     const path=new Path2D()
+     path.moveTo(...pt(-2,0));path.lineTo(...pt(.6,0))
+     const side=dir==='left'?1:dir==='right'?-1:0
+     path.lineTo(...pt(1.6,side*.88));path.lineTo(...pt(side?.86:.8,side?.9*side:.43))
+     path.moveTo(...pt(1.6,side*.88));path.lineTo(...pt(side?1.55:.8,side?.18*side:-.43))
+     paint(10,'#eeeae1',.23,'#00f',path)
+    })
+   }
+   if(t.lane_markings!=='no'){
+    const dash=split?[1.65,3.35]:[3,6]
+    const anchor=first||last
+    const phase=anchor?(!!anchor.station===!!first?anchor.station:dash[0]-anchor.station)-(first?0:total):0
+    const stripe=(offset,size=.145,pattern=[])=>paint(10,'#e3e1d6',size,'#00f',lane(offset),pattern,lo+phase)
+    if([96445889,111798369,96548183,725765397].includes(bridgeId))
+     for(const side of [-1,1])stripe(side*(w/2-.28),.14)
+    if([11753626,4215934,15801865,13273355,499451523].includes(bridgeId)){
+     for(const side of [-1,1])stripe(side*(bridgeId===499451523?.54:.125),.125)
+    }else if([15260116,459638010,11819103].includes(bridgeId)){
+     const direction=!!joint.station===!!startMatch?1:-1
+     stripe(-.14*direction,.13)
+     stripe(.12*direction,.145,dash)
+    }else if(bridgeId===124719749){
+     for(const side of [-1,1])stripe(side*w/6,.14)
+    }else if([13273412,725765395,96548183].includes(bridgeId))stripe(0,.145,dash)
+    else for(let i=1;i<lanes;i++)stripe(w*(i/lanes-.5),.145,dash)
+    if(express)for(const s of [-1,1])paint(10,'#dcdad0',.14,'#00f',lane(s*(w/2-.28)))
+   }
+   for(const s of [-1,1]){
+    paint(8,'#39353148',.22,'#f00',lane(s*(w/2-.14)))
+    if(express&&hi-lo>14){
+     paint(8,'#39393836',.46,'#f00',lane(s*(w/2-.65)))
+     paint(10,'#e1ddc2',.28,'#00f',lane(s*(w/2+.24)),[.24,21],lo)
+    }
+    if(!express)paint(9,'#464747',.32,'#ff0',lane(s*(w/2-.22)),[.64,28],lo+6+s*4)
+    for(let i=0;i<lanes;i++)paint(8,'#37353918',.43,'#f00',lane(w*((i+.5)/lanes-.5)+s*.82))
+   }
+  }
+
+ }
+ // Local 100 m batches, drawn only in the two detailed clipmaps.
+ // Paved aprons beneath markings and road surfaces.
+ for(const corners of [
+  [[-353,465],[-208,453],[-209,441],[-354,453]],
+  [[-2398,2045],[-2343,2045],[-2343,2029],[-2398,2034]],
+  [[-1225,34],[-1201,32],[-1205,-1],[-1228,1]]
+ ]){
+  const path=new Path2D(),[x,y]=corners[0]
+  corners.forEach(([a,b])=>path.lineTo(a,b));path.closePath()
+  layers.push({order:3,color:'#969491',width:0,path,mask:'#f00',x0:x-10,x1:x+155,y0:y-40,y1:y+5})
+ }
+ const parkingPaths=new Map()
+ for(const [x,y,a] of parkingBays){
+  const u=Math.floor(x/100)*100,v=Math.floor(y/100)*100,key=u+','+v
+  if(!parkingPaths.has(key)){
+   const path=new Path2D()
+   parkingPaths.set(key,path)
+   layers.push({order:8,color:'#d8d6ca',width:.115,path,mask:'#00f',dash:[],phase:0,x0:u-4,x1:u+104,y0:v-4,y1:v+104})
+  }
+  const P=frame(x,y,a),path=parkingPaths.get(key)
+  for(const s of [-1,1]){
+   const A=P(s*1.325,-2.36),B=P(s*1.325,2.36)
+   path.moveTo(A[0],A[1]);path.lineTo(B[0],B[1])
+  }
+ }
+ // Play yards and painted activity rings, in the same clipmaps as pavement.
+ for(const [x,y,a,b,angle] of [[55,1238,8,4,24],[16,1247,11,6,6],[-991,944,9,6,12]]){
+  const path=new Path2D()
+  path.ellipse(x,y,a,b,angle*rad,0,Math.PI*2)
+  const pad={path,order:1.55,width:0,color:'#c4aa80',mask:'#000',dash:[],phase:0,x0:x-a-1,x1:x+a+1,y0:y-a-1,y1:y+a+1}
+  layers.push(pad,{...pad,order:1.56,width:.24,color:'#86775e'})
+ }
+ for(const [x,y,r] of [[34,1238,4.4],[37,1237,1.6],[23,1258,3.4]]){
+  const path=new Path2D()
+  path.arc(x,y,r,0,2*Math.PI)
+  layers.push({path,order:1.6,width:.14,color:'#ebe0bb',mask:'#000',dash:[],phase:0,x0:x-r,x1:x+r,y0:y-r,y1:y+r})
+ }
+ // VT12 ramp mouths, aligned to the 2025 orthophoto and mapped kerbs.
+ // Use the ordinary clipmaps so these details receive snow, wear and distance filtering.
+ {
+  const stroke=(pts,width,color,order,mask='#000',dash=[])=>{
+   const path=new Path2D()
+   path.moveTo(...pts[0])
+   for(const p of pts.slice(1))path.lineTo(...p)
+   if(!width)path.closePath()
+   layers.push({path,width,color,order,mask,dash,phase:0,x0:1000,x1:1380,y0:310,y1:605})
+  }
+  stroke([[1224,402],[1237,381],[1261,373],[1296,382],[1320,399],[1339,425],[1341,442],[1254,442]],0,'#71914c',1.72)
+  // Wide painted tapers at the entry to the southern loop and at the west junction.
+  for(const [a,b,c] of [
+   [[1270,447.4],[1349,449.1],[1349,445.8]],
+   [[1185,460.1],[1144,456.9],[1144,460.1]]
+  ]){
+   stroke([a,b,c],0,'#76777a',7.1,'#f00')
+   stroke([a,c],.22,'#ece8d9',10,'#00f')
+   stroke([a,b],.18,'#ece8d9',10,'#00f',[1.4,2.1])
+  }
+  // Grassed separator, widening east of the overpass.
+  stroke([[1120,447.55],[1192,452.9],[1235,455.2],[1260,455.9],[1294,456.5],[1324,457.3],[1345,458.8]],1.18,'#818f4f',7.2)
+  stroke([[1264,456.1],[1294,456.5],[1324,457.3],[1344,458.6]],2.42,'#879750',7.25)
+  for(const [x,y,angle] of [[1097,441,5],[1120,451.4,4],[1358.9,442.3,92]]){
+   const f=frame(x,y,angle)
+   const pt=(a,b)=>f(a,b).slice(0,2)
+   stroke([pt(-1.4,-3.3),pt(-1.4,3.3)],.43,'#ebe7d8',10,'#00f')
+  }
+ }
+ // The road markings belong to the separate decks, never the trench below.
+ for(const b of cycleCuts){
+  if(!b.name)continue
+  const P=frame(b.x,b.y,b.a/rad)
+  for(const [w,color,mask] of [[19,'#75874e','#000'],[b.service?4.6:2.9,'#929192','#000']]){
+   const path=new Path2D()
+   const r=b.half+2.6
+   for(const [u,v] of [[-w/2,-r],[w/2,-r],[w/2,r],[-w/2,r]])path.lineTo(...P(u+b.sk*v,v).slice(0,2))
+   path.closePath()
+   layers.push({path,order:13,width:0,color,mask,dash:[],phase:0,x0:b.x-27,x1:b.x+27,y0:b.y-27,y1:b.y+27})
+  }
+ }
+ winter.sort((a,b)=>a.order-b.order)
+ layers.sort((a,b)=>a.order-b.order)
+ const aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy())
+ function level(name,width,height,pixels,rows){
+  const c=document.createElement('canvas')
+  c.width=pixels;c.height=rows
+  const ctx=c.getContext('2d',{alpha:false})
+  // Local material IDs share the existing clipmap transform and mip chain.
+  const mask=name==='roadNear'?document.createElement('canvas'):null
+  if(mask){mask.width=pixels;mask.height=rows}
+  const ids=mask?.getContext('2d',{alpha:false})
+  const material=ids?new T.CanvasTexture(mask):null
+  if(material){material.anisotropy=aniso;uniforms.roadMaterial={value:material}}
+  let wear=name==='regional'?null:c.cloneNode().getContext('2d',{alpha:false})
+  let snow=wear&&new T.CanvasTexture(wear.canvas)
+  if(snow){snow.anisotropy=aniso;uniforms[name+'Snow']={value:snow}}
+  // Ping-pong only the middle wear map. Preserve the last footprint in
+  // world coordinates while new ground illumination fades in.
+  const history=name==='roadMid'
+  if(history){
+   const spare=new T.CanvasTexture(c.cloneNode())
+   spare.anisotropy=aniso
+   uniforms.previousWear={value:spare}
+   uniforms.previousCenter={value:new T.Vector2()}
+   uniforms.poolBlend={value:1}
+  }
+  const texture=new T.CanvasTexture(c)
+  texture.colorSpace=T.SRGBColorSpace
+  texture.minFilter=T.LinearMipmapLinearFilter;texture.anisotropy=aniso
+  uniforms[name]={value:texture}
+  const origin=new T.Vector2(Infinity,Infinity)
+  uniforms[name+'Center']={value:origin}
+  return (x,y)=>{
+   if(Math.max(Math.abs(x-origin.x),Math.abs(y-origin.y))<width*.24)return
+   if(history&&Number.isFinite(origin.x)){
+    const spare=uniforms.previousWear.value
+    uniforms.previousWear.value=snow
+    uniforms.previousCenter.value.copy(origin)
+    uniforms.roadMidSnow.value=snow=spare
+    wear=spare.image.getContext('2d',{alpha:false})
+    uniforms.poolBlend.value=0
+   }
+   origin.set(x,y)
+   ctx.setTransform(pixels/width,0,0,-rows/height,pixels/2-x*pixels/width,rows/2+y*rows/height)
+   ctx.fillStyle='#74855e';ctx.fillRect(x-width/2,y-height/2,width,height)
+   ctx.save();ctx.scale(1,-1);ctx.drawImage(image,-4900,-2800,9000,5200);ctx.restore()
+   if(ids){
+    ids.setTransform(ctx.getTransform())
+    ids.fillStyle='#000';ids.fillRect(x-width/2,y-height/2,width,height)
+   }
+   const draw=(dest,a,color)=>{
+    if(!a.width){dest.fillStyle=color;dest.fill(a.path);return}
+    dest.lineCap=a.order>=8?'butt':'round'
+    dest.lineJoin='round'
+    dest.strokeStyle=color;dest.lineWidth=width===1024&&a.order===10?Math.max(.34,a.width):a.width
+    dest.setLineDash(a.dash);dest.lineDashOffset=a.phase
+    dest.stroke(a.path)
+   }
+   for(const a of layers){
+    if(a.x1<x-width/2-18||a.x0>x+width/2+18||a.y1<y-height/2-18||a.y0>y+height/2+18)continue
+    if(a.order>=8&&width/pixels>1||a.order===9&&!ids)continue
+    if(a.clip){
+     if(width/pixels<3){ctx.save();ctx.clip(a.clip);draw(ctx,a,a.color);ctx.restore()}
+     continue
+    }
+    draw(ctx,a,a.color)
+    if(ids)draw(ids,a,a.mask)
+   }
+   fieldLines(ctx,x,y,width,height)
+   if(wear){
+    wear.setTransform(ctx.getTransform())
+    wear.fillStyle='#000';wear.fillRect(x-width/2,y-height/2,width,height)
+    for(const a of winter){
+     if(a.x1<x-width/2-18||a.x0>x+width/2+18||a.y1<y-height/2-18||a.y0>y+height/2+18)continue
+     draw(wear,a,a.color)
+    }
+    // Additive blue channel leaves plough and tyre data intact.
+    wear.globalCompositeOperation='lighter'
+    for(const [a,b,z,h,power] of fixtures){
+     const r=h*.96
+     if(Math.abs(x-a)>width/2+r||Math.abs(y-b)>height/2+r)continue
+     const pool=wear.createRadialGradient(a,b,0,a,b,r)
+     for(const [offset,v] of [[0,1],[.28,.8],[.62,.26],[1,0]])pool.addColorStop(offset,'rgba(0,0,255,'+v*power*.73+')')
+     wear.fillStyle=pool;wear.fillRect(a-r,b-r,2*r,2*r)
+    }
+    drawSpills(wear,x,y,width,height)
+    wear.globalCompositeOperation='source-over'
+    snow.needsUpdate=true
+   }
+   if(material)material.needsUpdate=true
+   texture.needsUpdate=true
+  }
+ }
+ level('regional',9000,5200,4050,2340)(-400,200)
+ const mid=level('roadMid',1024,1024,1536,1536),near=level('roadNear',192,192,1536,1536)
+ return (camera,target,layer)=>{
+  // Snap to whole texels so strokes stay stable when the coverage moves.
+  const x=Math.round(camera.x*.6+target.x*.4),y=Math.round(camera.y*.6+target.y*.4)
+  if(layer!=='near')if(camera.z<3200||!Number.isFinite(uniforms.roadMidCenter.value.x))mid(2*Math.round(x/2),2*Math.round(y/2))
+  if(layer!=='mid')if(camera.z<900||!Number.isFinite(uniforms.roadNearCenter.value.x))near(x,y)
+ }
+}
