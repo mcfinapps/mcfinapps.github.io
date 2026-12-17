@@ -153,7 +153,7 @@ mat.onBeforeCompile=s=>{
   worldP=(instanceMatrix*vec4(transformed,1.)).xyz;
  #endif
  surface=kind==53.?8.:kind; if(kind==53.)roomSeed=-1.; slope=abs(normal.z);`)
- s.fragmentShader=vary+readAO+snowFieldGLSL+`uniform vec2 coastLight; uniform float seconds,sunPower,roofSheen,goldenLight,dayContrast; uniform vec3 sunRay,airColor; uniform sampler2D outerMap,isles,site,regional,sea,roadMid,roadNear,roadMaterial;
+ s.fragmentShader=vary+readAO+lampZoneGLSL+snowFieldGLSL+`uniform vec2 coastLight; uniform float seconds,sunPower,roofSheen,goldenLight,dayContrast; uniform vec3 sunRay,airColor; uniform sampler2D outerMap,isles,site,regional,sea,roadMid,roadNear,roadMaterial;
 
  vec3 mappedLand(vec2 p,vec2 uv){
   vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/192.;
@@ -489,6 +489,7 @@ mat.onBeforeCompile=s=>{
    diffuseColor.rgb*=1.-.77*coverage;
   }else mask*=surface<61.5?.14+.21*dust:.50+.32*dust;
  }
+ mask*=smoothstep(0.,.16,coverage);
  vec3 snowTint=vec3(.88,.93,1.);
  if(mask>0. && (abs(surface-4.)<.1||abs(surface-14.)<.1||(surface>40.5&&surface<44.5))){
   float grit=frostNoise(pos*3.2);
@@ -530,7 +531,7 @@ mat.onBeforeCompile=s=>{
    poolLight=mix(oldLight,poolLight,smoothstep(0.,1.,poolBlend));
   }
   poolLight*=1.-smoothstep(115.,435.,distance(cameraPosition,worldP.xyz));
-  totalEmissiveRadiance+=vec3(1.,.52,.17)*poolLight*night*(.71+.34*coverage);
+  totalEmissiveRadiance+=mix(vec3(1.,.52,.17),vec3(1.1,.29,.035),sodiumAt(worldP.xy))*poolLight*night*(.71+.34*coverage);
  }
  totalEmissiveRadiance+=reflectedWater;
  float code=floor(roomSeed*65535.+.5);
@@ -847,12 +848,12 @@ function endDemo(){
 // Dolly fraction, vertical travel, lateral travel, arc degrees, gimbal tilt.
 // Positive radial motion pulls away. Vertical travel scales with the subject.
 const moves={
- hold:[0,0,0,0,0],rise:[0,1,0,0,0],drop:[0,-1,0,0,0],
+ rise:[0,1,.20,0,0],drop:[0,-1,.20,0,0],
  push:[-.32,0,0,0,0],pull:[.44,0,0,0,0],
  establish:[.48,1,0,0,0],close:[-.36,-1,0,0,0],
  slide:[0,0,.52,0,0],crane:[0,.8,.44,0,0],bypass:[-.23,-.5,.51,0,0],
  arc:[0,0,0,48,0],spiral:[.33,1,0,69,0],inward:[-.24,-.7,0,58,0],
- reveal:[-.24,.55,0,0,6],tiltDown:[0,0,0,0,-8],tiltUp:[0,0,0,0,8],
+ reveal:[-.24,.55,0,0,6],tiltDown:[.14,0,.36,0,-8],tiltUp:[-.12,0,.36,0,8],
  overhead:[0,1,0,55,0],plunge:[0,-1,0,0,0],flyover:[0,0,0,0,0],
  track:[0,0,0,0,0],pullSlide:[.32,.4,.36,0,0]
 }
@@ -891,7 +892,7 @@ function plan(name,opening=false){
  const [x,y,z,a,b,d]=presets[name], [floor,list]=profiles[name]||[41,/silta|kanal|lahti|meri|saari|harbour/i.test(name)?waterfront:d>145?openShots:streetShots]
  const early=demoStops<10
  const options=list.split(' ').filter(k=>!recent.includes(k)&&(!early||!['tiltUp','tiltDown'].includes(k)))
- const kind=opening?'establish':!early&&Math.random()<.05&&!recent.includes('hold')?'hold':options[Math.floor(Math.random()*options.length)]
+ const kind=opening?'establish':options[Math.floor(Math.random()*options.length)]
  recent.push(kind)
  if(recent.length>5)recent.shift()
  const legs=combinations[kind]
@@ -1577,7 +1578,7 @@ function advanceTour(dt){
 function arrive(f){
   if(f.name&&!f.next.roam&&!f.next.onward)demoStops++
   $('places').value=f.next.roam||f.next.onward?'':f.name
-  for(const button of $('views').children)button.classList.toggle('active',!f.next.roam&&!f.next.onward&&button.textContent===f.name)
+
   linger(f.next)
 }
 function highAngle(f,k){return f.high?14+5*k:10+4*k}
@@ -1605,17 +1606,37 @@ function view(name){
  target.set(x,y,z);travel(target,0,0);yaw=a*rad;pitch=b*rad;distance=d
  if(orbit.checked)rollCamera()
  $('info').hidden=true
- for(let b of $('views').children)b.classList.toggle('active',b.textContent===name)
+
  updateLight()
 }
-for(let name of Object.keys(presets)){
- $('places').add(new Option(name,name))
- if(!['Tori','Shop','Courtyards','Town hall','Café Sali','Canal','Church','300 m'].includes(name))continue
- let b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);$('views').append(b)
+// Keep stable camera keys for previously shared links.
+const placeLabels={
+ 'Northern sky':'Pohjoinen taivas',Archipelago:'Saaristo','Northern woods':'Pohjoiset metsät',
+ 'Savila court':'Savilan piha','Kanali lights':'Kanalin valot',Boulevard:'Puistokatu',
+ 'Forest edge':'Metsänreuna','District edge':'Kaupunginosan reuna',Churchyard:'Kirkkopiha',
+ 'Fere side':'Feren sivusta','Pyynpää houses':'Pyynpään talot','Kuninkaankatu east':'Kuninkaankadun itäpää',
+ 'Gallery 36':'Galleria 36','Town hall clock':'Raatihuoneen kello','Church clock':'Kirkon kello',
+ 'Winter square':'Talvinen tori','Snow at the eaves':'Lumiset räystäät','Miniature Tori':'Tori pienoiskoossa',
+ Roundabout:'Liikenneympyrä','Rauma coast to golf':'Rannikolta golfkentälle','Old station':'Vanha rautatieasema',
+ 'Station tracks':'Ratapiha','Canal basin':'Kanalin allas','Kanali west':'Kanalin länsipää',
+ Hospital:'Sairaala',District:'Kaupunginosa','Sunrise skyline':'Kaupunki auringonnousussa',
+ 'Golden skyline':'Kaupunki kultaisessa valossa','Tori gate':'Torin portti','Market rows':'Torikojut',
+ Shop:'Myymälä',Textiles:'Tekstiilikauppa','Shop above':'Myymälä ylhäältä',Courtyards:'Sisäpihat',
+ 'Town hall':'Vanha raatihuone',Canal:'Kanali',Church:'Pyhän Ristin kirkko',Bridal:'Morsiusliike',
+ Books:'Kirjakauppa',Ruins:'Pyhän Kolminaisuuden kirkon rauniot','Northern timber bridge':'Pohjoinen puusilta',
+ 'Vähämaanpuisto bridge':'Vähämaanpuiston silta','Anderssoninsilta close':'Anderssoninsilta läheltä',
+ 'Kanali footbridge':'Kanalin kävelysilta','300 m':'Ilmakuva 300 m','Penunvahe southwest':'Penunvaheen lounaisosa'
 }
+const placeLabel=k=>placeLabels[k]||k.replace(/katu bridge$/,'kadun silta')
+const placeholder=new Option('Valitse kohde…','')
+placeholder.disabled=true
+$('places').add(placeholder)
+for(const name of Object.keys(presets).sort((a,b)=>placeLabel(a).localeCompare(placeLabel(b),'fi')))
+ $('places').add(new Option(placeLabel(name),name))
+$('places').value='Tori'
 // The release includes only public area labels and framing, never review evidence.
 if($('recentData')){
- const recent=JSON.parse($('recentData').textContent).slice(0,10)
+ const recent=JSON.parse($('recentData').textContent).slice(0,10).map(([k,...v])=>[placeLabel(k),...v])
  $('recentBox').hidden=!recent.length
  recent.forEach(([label,date],i)=>{
   const d=new Date(date+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})

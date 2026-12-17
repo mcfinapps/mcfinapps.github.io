@@ -1,3 +1,11 @@
+// Approximate Isometsä lighting district, based on local observation.
+const lampZoneGLSL=`
+float sodiumAt(vec2 xy){
+ vec2 a=(xy-vec2(1055.,990.))/vec2(390.,420.);
+ vec2 b=(xy-vec2(1340.,1320.))/vec2(450.,300.);
+ return 1.-smoothstep(.40,1.,min(dot(a,a),dot(b,b)));
+}
+`
 // Use the Lambert material hook. The shadow pass expands lights_fragment_begin first.
 // Fixed fixture anchors in world metres. Bridge lights already include deck height.
 const fixtures=[]
@@ -129,11 +137,14 @@ function lanternBatch(scene,night){
  const material=new T.ShaderMaterial({
   uniforms:{night,haze},transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
   vertexShader:`
+   ${lampZoneGLSL}
+   varying float amber;
    attribute vec3 info;
    varying vec2 q;
    varying vec2 effect;
    uniform float haze;
    void main(){
+    amber=sodiumAt(position.xy);
     q=uv;
     vec4 p=modelViewMatrix*vec4(position,1.);
     float d=length(p.xyz);
@@ -153,13 +164,14 @@ function lanternBatch(scene,night){
    }`,
   fragmentShader:`
    uniform float night,haze;
+   varying float amber;
    varying vec2 q,effect;
    void main(){
     float r=length(q);
     float cone=(1.-smoothstep(.0,1.,abs(q.x)))*(1.-smoothstep(.02,1.,q.y));
     float glow=pow(max(0.,1.-r),3.)*(.70+.29*smoothstep(0.,1.,effect.y))+2.1*(1.-smoothstep(.025,.135,r));
     float intensity=effect.x>.5?cone*(.21+min(.21,haze*34.)):glow;
-    gl_FragColor=vec4(mix(vec3(1.,.35,.065),vec3(1.,.9,.65),smoothstep(.6,2.,intensity)),intensity*night*effect.y);
+    gl_FragColor=vec4(mix(mix(vec3(1.,.35,.065),vec3(1.,.19,.018),amber),mix(vec3(1.,.9,.65),vec3(1.,.48,.11),amber),smoothstep(.6,2.,intensity)),intensity*night*effect.y);
     #include <colorspace_fragment>
    }`
  })

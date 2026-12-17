@@ -97,7 +97,7 @@ function winterLayer(scene,coverage,patchShadows){
     s.uniforms.snowAmount=coverage
     s.vertexShader='varying vec2 snowXY;\n'+s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n snowXY=position.xy;')
     s.fragmentShader='varying vec2 snowXY; uniform float snowAmount;\n'+snowFieldGLSL+s.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
-     if(snowAmount<.999 && snowField(snowXY)>snowAmount-.018)discard;`)
+     if(snowAmount<.999 && snowField(snowXY)>(snowAmount-.018)*smoothstep(.16,.36,snowAmount))discard;`)
    }
   }
   mesh.castShadow=mesh.receiveShadow=true

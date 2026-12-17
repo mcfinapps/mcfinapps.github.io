@@ -5,12 +5,28 @@ header,aside,nav,footer,#info{position:fixed;z-index:1}header,nav,aside,#info{ba
 header{left:22px;top:22px;padding:14px 19px;display:flex;align-items:center;gap:13px}h1{font:normal 32px Georgia;margin:0;letter-spacing:-1.6px}small{font:600 10px Arial;text-transform:uppercase;letter-spacing:1.55px;color:#586965}svg{color:#346758}
 aside{max-height:calc(100vh - 105px);overflow:auto;top:22px;right:22px;width:232px;padding:16px}summary{cursor:pointer;font-weight:600}label{display:flex;justify-content:space-between;margin:16px 0 6px;align-items:center}input,select{accent-color:#296451;color:inherit}input[type=range],select{width:100%}select,button,input[type=date]{font:inherit;border:1px solid #d6d8d1;border-radius:9px;padding:8px;background:#fffdf7;cursor:pointer}button{color:inherit;white-space:nowrap}button:hover,button.active{background:#255c4b;color:white}nav{max-width:96vw;overflow-x:auto;bottom:42px;left:50%;transform:translateX(-50%);display:flex;gap:3px;padding:6px}nav button{background:transparent;border:0;padding:12px 16px}
 footer{bottom:0;left:0;right:0;background:#142922dd;color:white;display:flex;justify-content:space-between;padding:6px 16px;font-size:11px}a{color:inherit}#info{left:22px;bottom:44px;padding:15px;max-width:275px;line-height:1.6}#status{font-size:12px;line-height:1.5;margin-top:8px}#live{width:100%;margin-top:12px}#forecast{margin-top:7px}output{font-variant-numeric:tabular-nums}
-@media(max-width:850px){header{left:8px;top:8px;padding:8px}aside{right:8px;top:8px;width:auto;max-width:205px;padding:12px}nav{bottom:35px;max-width:98%;overflow:auto}nav button{padding:9px;font-size:12px}footer span{display:none}#info{bottom:95px;left:8px}h1{font-size:23px}header svg{display:none}}
+@media(max-width:850px){header{left:8px;top:8px;padding:8px}aside{right:8px;top:8px;width:auto;max-width:205px;padding:12px}nav{bottom:35px;max-width:98%;overflow:auto}nav button{padding:9px;font-size:12px}#info{bottom:95px;left:8px}h1{font-size:23px}header svg{display:none}}
 #find{display:flex;gap:5px}#find input,#copyUrl{min-width:0;width:100%;border:1px solid #c8d0ca;border-radius:6px;padding:6px;color:inherit;background:#fff9}#share{width:100%;margin:7px 0}#linkStatus{font-size:12px;line-height:1.35;margin-bottom:8px}body.loading aside,body.loading nav{display:none}#recentBox{border-bottom:1px solid #26363222;padding:0 0 12px;margin:0 0 12px}#recentBox label{margin-top:8px;font-weight:600}#recentNote:not(:empty){display:block;font:12px/1.35 -apple-system,sans-serif;letter-spacing:0;text-transform:none;margin-top:6px;color:#49635b}@keyframes aerialTurn{from{transform:rotate(0) scale(1)}to{transform:rotate(-5deg) scale(1.17)}}
 #aerial{animation:aerialTurn 8s linear forwards}
 aside:has(>details:not([open])){width:auto;padding:12px 17px}
 #menu>summary{font-size:15px}
 #menu[open]>summary{margin-bottom:14px}
+#places{margin-bottom:12px}
+footer{display:grid;grid-template-columns: minmax(0,225px) minmax(0,295px) minmax(0,1fr);align-items:center;gap:0 16px;line-height:1.35}
+footer>div{text-align:right;padding-left:14px;border-left:1px solid #ffffff44}
+#perf{font-variant-numeric:tabular-nums}
+@media(max-width:1150px){
+ footer{grid-template-columns:1fr 1.25fr;gap:4px 14px;padding:5px 10px}
+ footer>span{text-align:right}
+ footer>div{grid-column:1/-1;padding:4px 0 0;border:0;border-top:1px solid #ffffff44}
+ aside{max-height:calc(100dvh - 135px)}
+}
+@media(max-width:600px){
+ footer{display:flex;flex-direction:column;align-items:stretch}
+ footer>div{text-align:left}
+ footer>span{display:none}
+ aside{max-height:calc(100dvh - 168px)}
+}
 </style><body class="loading">
 <script>
 {
@@ -26,7 +42,7 @@ aside:has(>details:not([open])){width:auto;padding:12px 17px}
 }
 </script>
 <header><svg width="35" height="48" viewBox="0 0 35 48" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M17 0v5q-5 4 0 6q5-2 0-6m-6 10 6-4 6 4H11m2 0v5h8v-5M9 24l4-4h8l5 4H9v12h17V24M2 46v-5l7-5m17 0 7 5v5M1 42h33M17 15v5"/><circle cx="17.5" cy="30" r="4"/><path d="M17 27v3l2 1"/></svg><h1>Rauma</h1></header>
-<aside><details id="menu"><summary>Menu</summary><form id="find"><input id="address" type="search" aria-label="Rauma street address" list="streets" placeholder="Street address" required maxlength="100"><datalist id="streets"></datalist><button>Go</button></form>
+<aside><details id="menu"><summary>Menu</summary><label for="places">Kohteet</label><select lang="fi" id="places"></select><form id="find"><input id="address" type="search" aria-label="Rauma street address" list="streets" placeholder="Street address" required maxlength="100"><datalist id="streets"></datalist><button>Go</button></form>
 <button id="share">Copy view link</button><input id="copyUrl" readonly hidden aria-label="View link"><div id="linkStatus" role="status"></div><div id="recentBox"><label for="recent">Recently refined</label><select id="recent"><option value="">Explore updates…</option></select><small id="recentNote" aria-live="polite"></small></div>
 <script id="recentData" type="application/json">[["Merikylpylän saunat","2026-12-16",2,-2363,1146,151,27,51],["Fåfängan paviljonki","2026-12-16",1,-2194.15,1135.6,248,23,55],["Nokka · Taidetorpan piha","2026-12-16",1,-2159.45,1222.9,-2,25,32],["Vilkuntie · Lajo","2026-12-16",1,1364,72,-290,25,43],["Vilkuntie · 15","2026-12-16",2,1392,114,59,25,48],["Vilkuntie · Poltin papan polku","2026-12-16",1,1270,124,31,26,52],["Vilkuntie 37","2026-12-16",1,1225.65,147.65,31,24,46],["Penunvahe southwest","2026-12-16",1,1260,156,211,28,40],["Penunvahe 1","2026-12-16",1,1223,179,-211,35,48],["Pyyrmanninvahe 12","2026-12-16",1,1383,210,-171,40,65]]</script><details open><summary>Render settings</summary>
 <div hidden class="advanced-render-controls"><label for="mode">View</label>
@@ -54,6 +70,6 @@ aside:has(>details:not([open])){width:auto;padding:12px 17px}
 <label for="sky">Weather</label><select id="sky"><option>Clear</option><option>Overcast</option><option>Rain</option><option>Sun flurries</option><option>Snow</option><option>Fog</option></select>
 <label>Snow cover<output id="cover"></output></label><input id="snow" aria-label="Snow cover" type="range" min="0" max="100" value="0">
 <button id="live">Live Rauma · now</button><div id="status">Rauma · Finnish local time</div></div></details></details></aside>
-<div id="info" hidden></div><nav id="views"><select aria-label="All places" id="places" style="min-width:132px;width:auto"></select></nav>
+<div id="info" hidden></div>
 <footer><output id="perf">Building Rauma…</output><span>Left drag orbit · Right drag pan · Scroll zoom · WASD fly · Q/E height</span><div><a href="https://ryhti.syke.fi/en/front-page/services/instructions-for-using-open-interfaces-in-the-ryhti-system/">Syke Ryhti · addresses and buildings, adapted 2026</a> · Modified Copernicus Sentinel data 2025 · <a href="https://www.maanmittauslaitos.fi/en/maps-and-spatial-data/datasets-and-interfaces/product-descriptions/elevation-model-2-m">NLS Finland · Elevation Model 2 m, Topographic Database, Orthophoto and Laser Scanning 0.5 p, adapted 12/2026</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://open-meteo.com/">Open-Meteo</a></div></footer>
-<script src="links.js?v=vr7ad18b3df995fca9"></script><script src="boot.js?v=vr7ad18b3df995fca9"></script></body></html>
+<script src="links.js?v=vr8fdd2a663907176f"></script><script src="boot.js?v=vr8fdd2a663907176f"></script></body></html>
