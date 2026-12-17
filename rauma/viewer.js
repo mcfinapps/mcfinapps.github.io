@@ -1311,13 +1311,26 @@ function bankDeparture(f){
  const vz=(end.z-points[N-1].z)*N/seconds
  f.climbCarry=vz-(f.end.z-end.z+4*f.lift)*arcSpeed*cos(bend)/length
 }
+// Integrate the outgoing angular velocity down to zero. A decaying
+// angle offset would unwind it, producing a second, unwanted pan.
+function departurePan(start,delta,spin,t,duration){
+ const tail=Math.min(1.6,duration*.38)
+ const q=clamp(t/tail,0,1)
+ const carry=spin*tail*q*(1-q*q*(1-.5*q))
+ const rest=delta-spin*tail*.5
+ const delay=spin*rest<0?tail*.78:0
+ return start+carry+rest*T.MathUtils.smoothstep(t,delay,duration)
+}
 function flyDeparture(f){
  const d=f.depart,sec=f.time,smooth=T.MathUtils.smoothstep
  const u=sec/d.seconds,t=(d.points.length-1)*u,i=Math.floor(t)
  const eye=d.sample.lerpVectors(d.points[i],d.points[i+1],t-i)
  const phase=clamp((sec-d.rollIn)/(d.seconds-d.rollIn),0,1)
- const align=smooth(sec,0,Math.min(d.seconds*.68,d.rollIn+Math.abs(d.course-d.yaw)*.9))
- yaw=d.yaw+(d.course-d.yaw)*align+d.turn*smooth(phase,0,1)+d.spin*sec*(1-smooth(sec,0,1.35))
+ // The aircraft can slide without pointing the lens along the slide.
+ const delta=d.heading-d.yaw
+ let pan=Math.atan2(sin(delta),cos(delta))
+ if(Math.abs(pan)>2.65&&pan*d.spin<0&&Math.abs(d.spin)>.012)pan-=Math.sign(pan)*2*pi
+ yaw=departurePan(d.yaw,pan,d.spin,sec,d.seconds)
  pitch=T.MathUtils.lerp(d.pitch,f.startPitch,smooth(u,0,.84))
  distance=T.MathUtils.lerp(d.range,f.startD,smooth(u,0,.84))
  f.roll=d.bank*sin(pi*phase)**2
@@ -1607,11 +1620,21 @@ function advanceTour(dt){
  const eyeZ=(f.climbCarry||0)*elapsed*(1-smooth(elapsed,0,Math.min(5,span*.7)))+f.velocity.z*carry+f.eye.z+(f.end.z-f.eye.z)*k+h*f.lift
  // Look through the turn on longer runs. Keep short hops framed on the subject.
  const cruise=smooth(hypot(f.dx,f.dy),170,990)
- const direct=f.startYaw+Math.atan2(sin(f.next.a-f.startYaw),cos(f.next.a-f.startYaw))*smooth(t,0,1)
- const aimed=f.startYaw+(f.cruiseYaw-f.startYaw)*enter+tangent*blend+f.exitTurn*exit
+ const direct=Math.atan2(sin(f.next.a-f.startYaw),cos(f.next.a-f.startYaw))
+ // Aim along one stable chord first. Ease into following the changing
+ // tangent after the pan, without steering back towards the first bend.
+ const settleTime=Math.min(span*.39,5)
+ const initial=Math.atan(f.path(0,1))
+ const follow=smooth(elapsed,f.depart?0:settleTime,f.depart?2.8:Math.min(span*.67,settleTime+3))
+ const course=initial+(tangent-initial)*follow
  const aligned=f.depart||f.next.reverse||f.next.street||f.long?1:Math.abs(f.cruiseYaw+f.exitTurn-f.startYaw)<=pi?cruise:Math.round(cruise)
- yaw=f.spin*carry+direct+(aimed-direct)*aligned+arrivalYaw*exit
- if(f.depart)yaw=f.cruiseYaw+tangent*(1-exit)+(f.exitTurn+arrivalYaw)*exit
+ // Blend headings before easing. Mixing pans of different durations
+ // caused a short counter-pan on intermediate-distance transfers.
+ const launchTurn=direct*(1-aligned)+(f.cruiseYaw-f.startYaw+initial)*aligned
+
+ yaw=departurePan(f.startYaw,launchTurn,f.spin,elapsed,aligned===0?span:settleTime)
+   +aligned*(course-initial+(f.exitTurn-course)*exit)+arrivalYaw*exit
+ if(f.depart)yaw=f.cruiseYaw+course*(1-exit)+(f.exitTurn+arrivalYaw)*exit
  pitch=f.startPitch*(1-enter)*(1-exit)+arrivalPitch*exit+blend*(f.long?11:highAngle(f,k))*rad
  distance=f.startD*(1-enter)*(1-exit)+arrivalD*exit+blend*(f.long?235:320)
  target.set(eyeX-distance*cos(pitch)*sin(yaw),eyeY+distance*cos(pitch)*cos(yaw),eyeZ-distance*sin(pitch))
