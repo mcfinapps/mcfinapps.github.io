@@ -1,3 +1,4 @@
+// Use the Lambert material hook. The shadow pass expands lights_fragment_begin first.
 // Fixed fixture anchors in world metres. Bridge lights already include deck height.
 const fixtures=[]
 function luminaire(p,height,absolute=false,power=1){
@@ -298,7 +299,7 @@ function monumentMaterial(base,hall,baseZ){
  material.onBeforeCompile=s=>{
   base.onBeforeCompile(s)
   s.uniforms.plinth={value:baseZ}
-  s.fragmentShader='uniform float plinth;\n'+s.fragmentShader.replace('#include <lights_fragment_begin>',`
+  s.fragmentShader='uniform float plinth;\n'+s.fragmentShader.replace('#include <lights_lambert_fragment>',`
    if(night>.001){
     float heightM=worldP.z-plinth;
     ${wash}
@@ -306,7 +307,7 @@ function monumentMaterial(base,hall,baseZ){
     if(abs(surface-1.)>.1&&abs(surface-2.)>.1)
      totalEmissiveRadiance+=night*wash*diffuseColor.rgb*exposed;
    }
-   #include <lights_fragment_begin>`)
+   #include <lights_lambert_fragment>`)
  }
  return material
 }
@@ -357,7 +358,7 @@ function harbourMaterial(base,data){
   s.uniforms.originM={value:new T.Vector3(x,y,span?span.z:elevation(x,y))}
   s.uniforms.axisM={value:new T.Vector2(cos(a),sin(a))}
   s.uniforms.spanSize={value:new T.Vector2(span?span.L/2:0,span?span.w:0)}
-  s.fragmentShader='uniform vec3 originM;uniform vec2 axisM,spanSize;\n'+s.fragmentShader.replace('#include <lights_fragment_begin>',`
+  s.fragmentShader='uniform vec3 originM;uniform vec2 axisM,spanSize;\n'+s.fragmentShader.replace('#include <lights_lambert_fragment>',`
    if(night>.001){
     vec3 p=worldP-originM;
     p.xy=mat2(axisM.x,-axisM.y,axisM.y,axisM.x)*p.xy;
@@ -365,7 +366,7 @@ function harbourMaterial(base,data){
     ${source}
     totalEmissiveRadiance+=night*(wash*diffuseColor.rgb*(.28+.72*visibilityAO)+accent);
    }
-   #include <lights_fragment_begin>`)
+   #include <lights_lambert_fragment>`)
  }
  return m
 }
