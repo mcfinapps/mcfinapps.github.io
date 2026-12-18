@@ -14,7 +14,6 @@ const blocks={
 128395768:['Isokirkkokatu 3','2009',[-22.5,47.5,16.5,12,-6.8,4.6,3,'d9decb',zinc,'turret',4],[-17.15,57.5,9.85,8.1,83.65,4.6,2,'d9decb',zinc]],
 128292933:['Vähäkirkkokatu · north','2024',[49.13,11.86,26.35,10.48,84.6,4.7,2.2,'e9e5db',slate,'shop',6],[60.6,18.19,14.4,11.2,-9.6,4,2,ivory,slate],[59.44,1.71,16.3,6.11,-13.6,3.8,1.75,'e9e5db',slate],[62.12,4.87,5.55,4.4,-13,3.5,1.2,ivory,slate]],
 128292937:['Vähäkirkkokatu 10','2024',[47.1,-8.02,12.74,9.72,86.55,5.7,1.65,'ce924b','70655b','crest',3],[46.38,-25.5,22.58,10.27,86.55,5,2.1,'acc4d7','656567','shop',7],[70.51,-34.2,39,8.6,-3.48,4.8,2,'b5c6db',zinc,'wood'],[64.72,-28.76,27,3.6,-3.48,3.46,1.15,'b5c6db',zinc]],
-128293054:['Kauppakatu 17','2024',[59,-52,37,12,-3.3,5,2,'dcb895',zinc,'shop'],[44.9,-68.5,22.7,12,86,4,2,'dcb895',zinc]],
 326748333:['Kuninkaankatu 24','2024',[55.93,37.99,21.14,13.17,-7.85,5,3.6,'b5c7d4',tile,'gable',5],[63.42,45.66,6.86,4.33,-7.85,4.25,1.55,'b5c7d4',zinc]]
 }
 const T=THREE,pi=Math.PI,rad=pi/180,{sin,cos,hypot}=Math
@@ -442,7 +441,19 @@ function churchModel(){
   const R=(a,r,o)=>dial(r*sin(a*pi/24),33.36+r*cos(a*pi/24),o)
   face('f0ece4',dial(0,33.36,.5),R(j,1.56,.5),R(j+1,1.56,.5))
   face('292e32',dial(0,33.36,.54),R(j,1.32,.54),R(j+1,1.32,.54))
-  if(j%4===0)face('dbb666',R(j-.32,.93,.58),R(j+.32,.93,.58),R(j+.32,1.25,.58),R(j-.32,1.25,.58))
+  if(j<12||j>=36){
+   face(white,R(j,1.52,.47),R(j,1.73,.47),R(j+1,1.73,.47),R(j+1,1.52,.47))
+   face(copper,R(j,1.74,.51),R(j,1.74,-1.3),R(j+1,1.74,-1.3),R(j+1,1.74,.51))
+  }
+  if(j%4===0){
+   const marks=['XII','I','II','III','IIII','V','VI','VII','VIII','IX','X','XI'][j/4]
+   for(let k=0;k<marks.length;k++){
+    const x=j+(k-(marks.length-1)/2)*.61
+    const stroke=(u,v)=>face('dbb666',R(x+u-.135,.76,.58),R(x+u+.135,.76,.58),R(x+v+.11,1.23,.58),R(x+v-.11,1.23,.58))
+    if(marks[k]==='I')stroke(0,0)
+    else for(const sign of [-1,1])stroke(marks[k]==='V'?0:sign*.22,-sign*.23)
+   }
+  }
  }
  clockDials.push((u,v,d)=>dial(u,33.36+v,.62+d))
  for(let j=-4;j<=4;j++)face(white,dial(j*.2,28.25,.12),dial(j*.2+.05,28.25,.12),dial(j*.2+.05,29.3,.12),dial(j*.2,29.3,.12))
@@ -454,7 +465,12 @@ function churchModel(){
   const ray=(r,a)=>Q(r*cos(a),0,37.54+r*sin(a))
   face('c79f44',ray(.29,j*pi/6-.1),ray(1.24,j*pi/6),ray(.29,j*pi/6+.1))
  }
- ring(0,0,35.9,.45,.8,.34,copper);ring(0,0,36,.13,2.8,.12,'b99748')
+ tier(3.55,31.54,31.66,1,copper)
+ tier(3.61,31.32,31.54,1,white)
+ ring(0,0,35.86,.34,.33,.63,copper)
+ ring(0,0,36.19,.63,.36,.63,copper)
+ ring(0,0,36.55,.63,.33,.32,copper)
+ ring(0,0,36,.13,2.8,.12,'b99748')
  face('b99748',Q(-.9,0,37.55),Q(.9,0,37.55),Q(.9,0,37.8),Q(-.9,0,37.8))
 }
 function inside(x,y,p){
@@ -637,18 +653,66 @@ function* worldSteps(add,claim=crownSpace()){
  else if(id===128190398)copperCorner(p)
  else if(id===123835606)chapel()
  else if(id===1366057448){
-  districtBlock(id,t,p)
-  point=frame(-360,68,0)
-  ring(0,0,0,2.77,12,2.77,'cd995f',12)
-  for(const z of [1,4,7,10,12])ring(0,0,z,2.94,.28,2.94,'e3d2af',12)
-  for(let i=0;i<10;i++){
-   const a=2*pi*i/10
-   const q=(s,h)=>point(2.81*cos(a+s),2.81*sin(a+s),h)
-   for(let z of [1.5,4.6,7.6])face('415166',q(-.16,z),q(.16,z),q(.16,z+1.9),q(-.16,z+1.9),1)
+  // Pyyrman. Two tall floors below a slate hip and octagonal lantern.
+  // Rauma and Raumajoki drone panoramas and the 2025 height grid.
+  const cream='f4dfbb',roof='424d60',wall='db995f'
+  const outline=p.map(a=>new T.Vector2(...a))
+  if(T.ShapeUtils.isClockWise(outline))outline.reverse()
+  outline.forEach((a,i)=>{
+   const b=outline[(i+1)%outline.length],len=a.distanceTo(b)
+   const P=frame(a.x,a.y,Math.atan2(b.y-a.y,b.x-a.x)/rad)
+   const panel=(l,r,z,Z,col,d=0,k=0)=>face(col,P(l,-d,z),P(r,-d,z),P(r,-d,Z),P(l,-d,Z),k)
+   panel(0,len,-.6,1.04,'918477')
+   panel(0,len,1.04,11.6,wall)
+   for(const z of [1.04,5.86,10.99,11.34])panel(0,len,z,z+.23,cream,.1)
+   if(len<3.1)return
+   const bays=Math.max(1,Math.round(len/3.65))
+   for(let j=0;j<bays;j++){
+    const u=(j+.5)*len/bays
+    for(const z of [1.75,7.14]){
+     const door=i===25&&z<2
+     panel(u-1.08,u+1.08,door?.12:z-.22,z+2.96,cream,.11)
+     panel(u-.88,u+.88,door?.2:z,z+2.73,door?'704a32':'495665',.17,door?0:1)
+     panel(u-.055,u+.055,z,z+2.73,cream,.23)
+     panel(u-.9,u+.9,z+1.94,z+2.06,cream,.24)
+     panel(u-1.19,u+1.19,z+2.94,z+3.1,cream,.21)
+    }
+   }
+  })
+  joinedRoof(id,11.6,roof,cream)
+  point=frame(-375,68,-7)
+  solid(0,0,13,4.7,4.5,5.8,'545663')
+  solid(0,0,18.8,5.1,4.9,.35,roof)
+  for(const [x,y] of [[-8,-4],[7,-9],[-6,6],[1,8]]){
+   solid(x,y,12,1.04,1.19,4.35,roof)
+   solid(x,y,16.35,1.32,1.44,.36,'637181')
   }
-  ring(0,0,12.2,3,2.2,1.84,'515856',12)
-  ring(0,0,14.4,1.82,3.8,.22,'485154',12)
-  ring(0,0,18.2,.095,1.9,.05,'998558',6)
+  point=frame(-360,68,0)
+  for(const [z,r,h,s,c] of [[-.5,2.95,15.9,2.95,wall],[15.4,3.38,.49,3.38,cream],[15.89,3.49,1.54,2.26,roof],[17.43,2.25,2.82,2.25,cream],[20.25,2.55,1.93,1.22,roof],[22.18,1.21,1.82,1.21,roof],[24,1.48,2.71,.12,roof],[26.71,.09,1.6,.06,'95794d']])ring(0,0,z,r,h,s,c,8)
+  for(const z of [1,5.86,11.34,14.95])ring(0,0,z,3.05,.21,3.05,cream,8)
+  for(let i=0;i<8;i++){
+   const a=pi*(i+.5)/4
+   for(const [r,w,z,h] of [[2.78,.44,2,2.33],[2.78,.44,7.23,2.36],[2.78,.36,12.58,1.34],[2.15,.51,17.92,1.64],[1.17,.23,22.58,.85]]){
+    const q=(s,t)=>point(r*cos(a)-s*sin(a),r*sin(a)+s*cos(a),z+t)
+    face('303842',q(-w,0),q(w,0),q(w,h),q(-w,h),1)
+   }
+  }
+ }
+ else if(id===758106985){
+  // Square gatehouse opposite the Kalatori hotel.
+  const Q=point=frame(225.42,-136.77,30.75)
+  solid(0,0,-.55,4.58,4.12,.92,'827d70')
+  solid(0,0,.37,4.53,4.1,3.98,'e6d9b6')
+  solid(0,0,4.35,4.89,4.46,.22,'d8cfb4')
+  for(const x of [-1.12,1.12])solid(x,2.09,2.83,.42,.09,.63,'44433d')
+  solid(-2.31,0,.29,.12,1.54,2.58,'493932')
+  const corners=[[-2.56,-2.36],[2.56,-2.36],[2.56,2.36],[-2.56,2.36]]
+  for(let j=0;j<4;j++){
+   const v=(i,r,z)=>Q(corners[i%4][0]*r,corners[i%4][1]*r,z)
+   face('466e57',v(j,1,4.57),v(j+1,1,4.57),v(j+1,.13,7.53),v(j,.13,7.53),2)
+  }
+  solid(0,0,7.53,.71,.67,.2,'385644')
+  ring(0,0,7.73,.11,.84,.04,'38463e',5)
  }
  else if(id===128190375)kalatoriHotel(p)
  else if(id===36874014)nortamoCorner(p)

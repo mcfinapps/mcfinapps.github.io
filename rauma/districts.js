@@ -31,6 +31,11 @@ function golfGround(ctx,x,y,w,h){
   }
   const q=g.path
   if(k===5){
+   // A narrow irregular verge between the water and mown fairway.
+   ctx.save()
+   ctx.setLineDash([6,3,14,2,4,7,9,3])
+   ctx.lineWidth=12.4;ctx.strokeStyle='#526e3d';ctx.stroke(q)
+   ctx.restore()
    for(const [width,col] of [[10,'#4e6744'],[6.4,'#405c63']]){
     ctx.lineWidth=width;ctx.strokeStyle=col;ctx.stroke(q)
    }
@@ -115,7 +120,115 @@ function fieldLines(ctx,x,y,w,h){
   ctx.restore()
  }
 }
-function districtDetails(add){
+// Compact hatch, long estate and taller crossover. One shared mesh per
+// silhouette. Windshields, tyres and brightwork retain their own colours.
+function parkingFleet(scene,material){
+ const paints=[0xe9e8e2,0x29303a,0x86909b,0x374963,0x993c36,0xc0c4c5,0x202428,0x526962,0xddd8cd,0x637b91,0x353639,0xafbcc3]
+ function body(type){
+  const pos=[],rgb=[],kinds=[],ao=[]
+  const L=[1.97,2.32,2.21][type],W=[.87,.9,.95][type],H=[1.46,1.49,1.72][type]
+  const shoulder=type===2?1:.87,glass=0x354954,trim=0x23292d
+  function panel(tint,a,b,c,d){
+   const col=new T.Color(tint??0xffffff)
+   for(const v of d?[a,b,c,a,c,d]:[a,b,c]){
+    pos.push(...v);rgb.push(col.r,col.g,col.b)
+    kinds.push(tint==null?70:71)
+    ao.push(Math.round(148+105*Math.min(1,v[2]/H)))
+   }
+  }
+  function ring(x0,x1,w,z){
+   return [[x0,-w,z],[x1,-w,z],[x1,w,z],[x0,w,z]]
+  }
+  function join(a,b,tint){
+   for(let i=0;i<4;i++){const j=(i+1)%4;panel(tint,a[i],a[j],b[j],b[i])}
+  }
+  const sill=ring(-L+.12,L-.14,W-.09,.15),belt=ring(-L,L,W,.39)
+  const hood=ring(-L+.08,L-.12,W-.035,shoulder)
+  const base=ring(-L+.19,L-.82,W-.06,shoulder+.025)
+  const top=ring(-L+(type===1?.36:.56),L-1.54,W-.21,H-.055)
+  join(sill,belt,trim);join(belt,hood,null);join(hood,base,null);join(base,top,glass)
+  const roof=ring(top[0][0]+.055,top[1][0]-.06,W-.25,H)
+  join(top,roof,null);panel(null,...roof)
+  for(const s of [-1,1]){
+   const y=s*(W+.008)
+   for(const x of [-L+.65,L-.65]){
+    const r=type===2?.37:.32
+    const wheel=i=>[x+r*cos(i*pi/4),y,r+r*sin(i*pi/4)]
+    for(let i=0;i<8;i++)panel(0x171b20,[x,y,r],wheel(i),wheel(i+1))
+    panel(0x858990,[x-.15,y+s*.012,r],[x,y+s*.012,r+.15],[x+.15,y+s*.012,r],[x,y+s*.012,r-.15])
+   }
+   for(const f of [.12,.59,.96]){
+    const u=base[0][0]+f*(base[1][0]-base[0][0]),v=top[0][0]+f*(top[1][0]-top[0][0])
+    panel(trim,[u,s*(W-.05),shoulder+.025],[u+.085,s*(W-.05),shoulder+.025],[v+.085,s*(W-.20),H-.055],[v,s*(W-.20),H-.055])
+   }
+   const lamp=(front,z,y)=>[front?L-.12*(z-.39)/(shoulder-.39)+.012:-L+.08*(z-.39)/(shoulder-.39)-.012,s*y,z]
+   for(const front of [true,false]){
+    const b=shoulder-.24,t=shoulder-.10
+    panel(front?0xe3ebed:0xb62420,lamp(front,b,.42),lamp(front,b,.81),lamp(front,t,.81),lamp(front,t,type===2?.3:.46))
+   }
+  }
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  g.setAttribute('color',new T.Float32BufferAttribute(rgb,3))
+  g.setAttribute('kind',new T.Uint8BufferAttribute(kinds,1))
+  g.setAttribute('bakedAO',new T.Uint8BufferAttribute(ao,1,true))
+  g.computeVertexNormals()
+  return g
+ }
+ // Reserve oriented footprints across static lots and streamed tile boundaries.
+ const occupied=new Map(),shapes=[0,1,2].map(body)
+ function reserve(x,y,a,z,type){
+  const u=cos(a*rad),v=sin(a*rad),l=[2.09,2.44,2.33][type],w=[.99,1.02,1.07][type]
+  const i=Math.floor(x/8),j=Math.floor(y/8)
+  for(let m=i-1;m<=i+1;m++)for(let n=j-1;n<=j+1;n++){
+   const cell=occupied.get(m+','+n)
+   if(!cell)continue
+   for(const b of cell){
+    const dx=x-b.x,dy=y-b.y
+    if(Math.abs(z-b.z)>2.1||dx*dx+dy*dy>30)continue
+    const c=Math.abs(u*b.u+v*b.v),s=Math.abs(v*b.u-u*b.v)
+    if(Math.abs(dx*u+dy*v)<l+b.l*c+b.w*s&&Math.abs(dy*u-dx*v)<w+b.w*c+b.l*s&&
+       Math.abs(dx*b.u+dy*b.v)<b.l+l*c+w*s&&Math.abs(dy*b.u-dx*b.v)<b.w+w*c+l*s)return null
+   }
+  }
+  const key=i+','+j,b={x,y,z,u,v,l,w}
+  if(!occupied.has(key))occupied.set(key,new Set())
+  occupied.get(key).add(b)
+  return ()=>{const cell=occupied.get(key);cell.delete(b);if(!cell.size)occupied.delete(key)}
+ }
+ return (rows,output)=>{
+  const groups=[[],[],[]]
+  for(const [x,y,a,z] of rows){
+   const seed=Math.abs(Math.imul(Math.round(x*13),73856093)^Math.imul(Math.round(y*17),19349663))
+   // Stable bay-local variation, evaluated only when an instance is built.
+   const type=seed%3
+   let state=seed
+   const draw=()=>((state=Math.imul(state^(state>>>16),0x45d9f3b)+0x9e3779b9|0)>>>0)/4294967296
+   const depth=(2*draw()-1)*[.32,.095,.19][type]
+   const angle=a+(draw()<.29?180:0)+(draw()+draw()-1)*2.65
+   const px=x+cos(a*rad)*depth,py=y+sin(a*rad)*depth
+   const release=reserve(px,py,angle,z,type)
+   if(release)groups[type].push([px,py,angle,z,seed,release])
+  }
+  groups.forEach((list,k)=>{
+   if(!list.length)return
+   const mesh=new T.InstancedMesh(shapes[k],material,list.length),m=new T.Matrix4(),c=new T.Color()
+   list.forEach(([x,y,a,z,seed],i)=>{
+    mesh.setMatrixAt(i,m.makeRotationZ(a*rad).setPosition(x,y,z))
+    mesh.setColorAt(i,c.setHex(paints[Math.floor(seed/7)%paints.length]))
+   })
+   mesh.name=['Compact','Estate','Crossover'][k]
+   mesh.userData={detail:true,parked:true}
+   if(output)mesh.addEventListener('dispose',()=>{for(const entry of list)entry[5]()})
+   mesh.castShadow=mesh.receiveShadow=true
+   scene.add(mesh)
+   if(output)output.push(mesh)
+  })
+ }
+}
+
+
+function districtDetails(add,addBeam,parking){
  const iron='42484b',pale='e6dfce',wood='ab7849',red='9d4133',light='c4c6be',glass='536f81'
  const at=(x,y,a=0,z=elevation(x,y))=>{
   const P=frame(x,y,a)
@@ -136,6 +249,7 @@ function districtDetails(add){
   solid(0,0,.42,2,.56,.11,wood);solid(0,.27,.54,2,.08,.36,wood)
  }
  function car(x,y,a,k,z=elevation(x,y)){
+  if(parking){parking.push([x,y,a,z]);return}
   at(x,y,a,z)
   const c=['8a9396','dddeda','3a424c','9c4c41','495871','686866'][Math.abs(k)%6]
   solid(0,0,.06,4.35,1.85,.78,c);solid(.1,0,.84,2.7,1.72,.52,'384658')
@@ -157,10 +271,16 @@ function districtDetails(add){
  }
  // Savila parking aisle, boarding posts and the tree belts on both banks.
  for(const [x,y] of [[-219,-88],[-225,-71],[-224,-56],[-228,-90],[-214,-56],[-229,-105],[-220,-102],[-223,-117]])stop(x,y,-6)
- for(let i=0;i<19;i++)if(i%4!==1)car(-204-i*.28,-85-i*2.7,-6,i)
+ // Same bay centres and axes as groundLOD. Duplicate streamed occupants
+ // are rejected by the shared fleet even when a tile is reloaded.
+ if(typeof parkingBays!=='undefined')for(const [x,y,a] of parkingBays){
+  const savila=x>-220&&x<-195&&y>-138&&y<-83
+  const court=Math.abs(x-877)<26&&Math.abs(y-895)<25||Math.abs(x+142)<26&&Math.abs(y-486)<25
+  if((savila||court)&&sin(x*42.13+y*17.82)>(savila?-.42:.17))car(x,y,a+90,Math.round(y))
+ }
  for(let i=0;i<11;i++){
   const y=-47-i*8
-  tree(-192-i*.91,y,6+sin(i)*1.6);tree(-184-i*.93,y,7+cos(i))
+  tree(-192-i*.91,y,10.6+sin(i)*1.4);tree(-184-i*.93,y,11.3+cos(i))
   tree(-339-i*.88,y,7.3+cos(i*4))
  }
  for(let i=0;i<7;i++)car(-243,-121-i*2.6,-6,i+1)
@@ -223,35 +343,112 @@ function districtDetails(add){
  beam([0,2,7.6],[0,9,.25],.3,wood)
  view('Seminaarinmäki',-758,318,6,24,16,34);view('Yliopisto',-906,304,6,-36,25,170)
  flush('Seminaarinmäki • Mamsellimylly')
+ // Merirauma. Guest landings measured on the 2025 orthophoto.
+ for(const [x,y,u,v,w] of [
+  [-2751,2453,-2764.7,2438.1,1.63],[-2764.7,2438.1,-2759.2,2435.5,1.61],
+  [-2759.2,2435.5,-2763,2429.8,2.1],[-2719.25,2444,-2729.7,2422.3,1.72],
+  [-2674.7,2435.8,-2678.3,2418,2.33],[-2646,2434,-2655.4,2412.3,1.86],
+  [-2655.4,2412.3,-2659.9,2414.2,2.7]]){
+  const length=hypot(u-x,v-y)
+  at(x,y,Math.atan2(v-y,u-x)/rad,-datum)
+  // The simplified water mask recedes beyond the photographed shore.
+  // Grade a short gangway from the head of each jetty into the bank.
+  if(y>2430&&x!==-2764.7&&x!==-2759.2){
+   const start=Math.min(length,11)
+   const slope=(u,extra)=>Math.max(.69,elevation(...point(u,0,0))+datum+extra)
+   const steps=[[start,.71],[5,1.96],[0,2.44],[-3,Math.max(2.51,slope(-3,.35))],[-6,slope(-6,.11)]]
+   for(let j=1;j<steps.length;j++){
+    const [a,A]=steps[j-1],[b,B]=steps[j]
+    const pt=(s,d,t)=>point(t?b:a,s*w*.42,(t?B:A)+d)
+    face('ab9986',pt(-1,0,0),pt(1,0,0),pt(1,0,1),pt(-1,0,1))
+    for(const s of [-1,1]){
+     beam([a,s*w*.41,A+.04],[b,s*w*.41,B+.04],.095,pale)
+     face('756450',pt(s,0,0),pt(s,0,1),pt(s,-.29,1),pt(s,-.29,0))
+    }
+   }
+  }
+  solid(length*.5,0,-.08,length,w,.77,'ab9986')
+  for(const d of [-1,1])solid(length*.5,d*w*.48,.69,length,.08,.08,'d6c6b6')
+ }
+ for(const [x,y,h] of [[-2721,2462,6],[-2685,2451,8],[-2652,2451,10],[-2619,2444,7],[-2586,2436,8],
+ [-2730,2491,8],[-2695,2485,7],[-2664,2477,6],[-2633,2477,6],[-2605,2472,8],[-2583,2466,7]])tree(x,y,h)
+ flush('Merirauma • rantapolku')
+ // Kisaranta landing. Follow the actual model pier, including its skew to the cabin.
+ const kisaz=elevation(-1749.6,1529.15)
+ at(-1749.6,1529.15,-20.4,kisaz)
+ // Backfill the stone revetment where the raster shoreline cuts inland.
+ solid(-1,-7.17,-2.05,21.5,6.27,1.64,'7a8950')
+ for(const d of [-1,1]){
+  const X=-1+d*10.75
+  face('7a8950',point(X,-10.3,-.41),point(X,-4.03,-.41),point(X+d*6,-4.03,-.62))
+  face('817964',point(X,-10.3,-.41),point(X+d*6,-4.03,-.62),point(X+d*6,-4.03,-2),point(X,-10.3,-2))
+ }
+ for(let i=0;i<5;i++)ring(-11.8+.6*i,-6.2-.35*i,-.69,1.22,1.42+.5*sin(i),.55,'547239',7)
+ solid(-1.35,-8,-1.85,1.59,4.82,1.49,'b3a793')
+ solid(1.7,-5.16,-1.42,4.72,1.23,1.07,'aba492')
+ for(let j=0;j<13;j++)solid(-10.96+1.66*j,-10.36,-2.16,1.64,.45,1.76,'918c83')
+ for(const d of [-1,1])solid(1.53+d,-5.01,-.36,.1,.47,.47,iron)
+ solid(1.53,-5.01,.11,2.32,.48,.07,'93867a')
+ solid(1.53,-4.78,.24,2.32,.07,.35,'92887d')
+ at(-1761.7,1539.5,-20.4)
+ solid(0,0,-.52,2.24,2.3,2.83,'775a44')
+ solid(0,0,2.31,2.76,2.78,.17,'ab7859')
+ solid(0,-1.17,0,.94,.06,2.06,'403a34')
+ at(-1754,1521.8,-15.65,-datum+.34)
+ solid(0,-9.08,-.24,2.31,18.16,.83,'af9880')
+ for(const d of [-1,1]){
+  for(let j=0;j<=9;j++)solid(d*1.1,-2.005*j,.59,.092,.1,1.02,pale)
+  for(const h of [1.01,1.58])solid(d*1.1,-9.03,h,.11,18.14,.073,pale)
+  beam([d*.49,-17.84,1.32],[d*.49,-19.58,-.21],.11,iron)
+ }
+ for(let i=0;i<5;i++)solid(0,-18.14-.32*i,.52-.15*i,1.02,.29,.085,wood)
+ flush('Kisaranta • bathing jetty')
  // Beach café terraces and wooden steps.
  function terrace(x,y,a,w,d){
   at(x,y,a)
-  solid(0,0,-.64,w,d,1.17,wood)
-  for(let i=-w/2;i<w/2;i+=.42)solid(i,0,.53,.39,d,.03,'bf986d')
-  for(let i=-w/2;i<w/2-1;i+=2){
-   if(Math.abs(i+1)<2.1)continue
-   for(let h of [.65,1.51])solid(i+1,d/2,h,2,.1,.09,pale)
-   solid(i,d/2,.55,.1,.1,1,pale)
-   for(let s of [0,1])beam([i,d/2,.66+s*.84],[i+2,d/2,1.5-s*.84],.065,pale)
+  const planks='624a39'
+  solid(0,0,-1.2,w,d,1.98,planks)
+  function railing(u,v,dx,dy,n,h){
+   const f=(i,z)=>[u+dx*i,v+dy*i,h+z]
+   for(let j=0;j<=n;j++){
+    solid(u+dx*j,v+dy*j,h,.12,.12,1,pale)
+    if(j===n)break
+    for(const z of [.12,.96])beam(f(j,z),f(j+1,z),.095,pale)
+    for(const z of [.15,.91])beam(f(j,z),f(j+1,1.06-z),.067,pale)
+    if(j%2===0)solid(...f(j+.5,.92),dx?.78:.3,dy?.78:.3,.27,'b4384b')
+   }
   }
-  for(let j=0;j<4;j++)solid(0,d/2+j*.37,-.31,4,.4,.88-j*.15,wood)
-  for(let i=-2;i<=2;i++){
-   const u=i*w/5
-   ring(u,0,.54,.08,.8,.08,iron);ring(u,0,1.34,.73,.11,.73,wood)
-   for(let s of [-1,1])solid(u+s,0,.55,.49,.5,.5,iron)
-   if(i%2===0){ring(u,0,1.43,.045,1.32,.045,iron);ring(u,0,2.7,1.79,.42,.12,'344466',4)}
+  railing(-5,3.23,2,0,6,.78)
+  railing(7,3.23,0,-2.1,2,.78)
+  // Open side veranda and stair from deck to quay.
+  solid(6.77,-7.26,-.53,2.95,8.3,1.31,planks)
+  for(const v of [-10.95,-8.51,-6.07,-3.63])solid(8.13,v,.78,.15,.15,2.89,pale)
+  face('514c47',point(5.18,-11.64,4.52),point(8.51,-11.64,3.62),point(8.51,-3.06,3.62),point(5.18,-3.06,4.52),2)
+  solid(8.48,-7.34,3.51,.1,8.63,.13,pale)
+  solid(7.7,-2.11,-.48,1.14,2.18,1.26,planks)
+  const dz=(.78-elevation(...point(9.92,-2.11,0))+elevation(x,y))/5
+  for(let k=1;k<=5;k++)solid(8.1+.36*k,-2.11,-.35,.37,2.18,1.13-k*dz,planks)
+  for(const v of [-3.16,-1.06]){
+   beam([8.11,v,1.74],[9.94,v,1.74-5*dz],.09,pale)
+   solid(9.91,v,.78-5*dz,.11,.11,.96,pale)
+  }
+  for(let k=1;k<=3;k++)solid(-6.86-.37*k,4.74,-.45,.38,1.6,.74-.14*k,planks)
+  solid(1,4.87,-1.25,15.7,3.3,1.54,planks)
+  railing(-7,6.45,2,0,8,.29)
+  railing(9,6.45,0,-1.64,2,.29)
+  for(let i=0;i<4;i++)solid(-6,3.45+i*.36,.24,2.1,.38,.54-.12*i,planks)
+  for(const [u,v] of [[-2.7,-.82],[1,1.01],[4.6,-.82],[-3.4,4.86],[0,4.86],[3.4,4.86],[6.8,4.86]]){
+   const z=v>4?.3:.79
+   solid(u,v,z,.24,.24,.74,iron)
+   solid(u,v,z+.74,2,.75,.11,'896643')
+   for(const d of [-1,1])solid(u,v+d*.79,z,1.98,.39,.45,'44362d')
+   if(v<4){
+    ring(u,v,z+.85,.047,1.46,.047,iron)
+    ring(u,v,z+2.31,2.12,.51,.12,'2c497b',4)
+   }
   }
  }
- terrace(-2142,678.45,-20,17,6.58)
- // Lower deck and white cross-braced rail on the quay.
- at(-2140.52,682.62,-20,elevation(-2142,678.45))
- solid(0,0,-1.15,16.9,2.23,1.31,wood)
- for(let j=-4;j<4;j++){
-  const a=2.1*j
-  solid(a,1,.13,.105,.1,1.16,pale)
-  solid(a+1.05,1,1.21,2.1,.11,.08,pale)
-  for(const s of [-1,1])beam([a,1,.72+s*.44],[a+2.1,1,.72-s*.44],.076,pale)
- }
+ terrace(-2142,678.45,-20,14.4,6.58)
  // Rantatalo. The long beach deck extends west along the roof ridge.
  const beach=at(-1942.45,749.65,-15.16,elevation(-1942.45,749.65))
  solid(-17.2,0,-1.25,17.4,11.45,1.52,'ad8058')
@@ -279,6 +476,14 @@ function districtDetails(add){
   solid(0,0,.18,1.73,.78,.19,['f6cc45','93c339','e78144','65aec5'][j%4])
   solid(.74,0,.37,.11,.73,.68,wood)
  }
+ // Plank screens, board rack and the transverse frame of the translucent awning.
+ at(-1942.45,749.65,-15.16,elevation(-1942.45,749.65))
+ for(const v of [-5.47,5.47]){
+  solid(-21.34,v,.28,7.9,.18,.77,'59473a')
+  solid(-21.34,v,1.05,7.94,.21,.08,'937b5e')
+ }
+ for(let j=0;j<3;j++)solid(-19+j*3,6.94,.11,2.8,.7,.16,['3589aa','56a3bb','407ca7'][j])
+ for(const [x,y,h] of [[-1928,760,12],[-1924,752,9],[-1929,739,13],[-1936,737,10],[-1948,765,11],[-1959,770,9],[-2114,679,12],[-2121,693,10],[-2108,688,13],[-2125,658,11],[-2131,649,10]])tree(x,y,h)
  for(let i=0;i<6;i++)bench(-2010+i*5,652-i*1.5,-16)
  view('Poroholma',-2165,711,3,-47,30,188)
  view('Ruormiehen terassi',-2143,675,2,171,15,37)
@@ -286,20 +491,35 @@ function districtDetails(add){
  view('Hiekkaranta',-1975,735,1,-125,26,92)
  view('Lomakeskus',-2002,641,2,130,27,84)
  flush('Poroholma • terraces and beach')
- // Moorings and the two historic sailing vessels.
- for(let [x,y,a,l] of [[-2222,715,7,31],[-2191,718,12,24]]){
+ // NLS 2025 guest pier with short fingers on the north side.
+ at(-2170.7,689.8,8.35,-datum)
+ solid(-32,0,-.32,64,3.51,1.04,'99846c')
+ for(const d of [-1,1])solid(-32,d*1.72,.72,64,.1,.09,'d5c7ac')
+ for(let j=0;j<6;j++){
+  const u=-61+j*8.15
+  solid(u,5.08,-.13,.68,6.7,.76,'c3b9a2')
+  ring(u,8.38,-.16,.14,1.14,.14,iron,5)
+ }
+ for(const [x,y,a,l] of [[-2222,715,187,23],[-2191.5,718.1,181.5,29]]){
   at(x,y,a,-datum)
-  for(let s of [-1,1]){
-   face(iron,point(-l*.48,s*2.4,.05),point(l*.46,s*2.4,.05),point(l*.4,s*3,2.1),point(-l*.5,s*3,2.1))
-   face(iron,point(l*.4,s*3,2.1),point(l*.46,s*2.4,.05),point(l*.6,0,2.6))
-   solid(0,s*2.95,2,l*.8,.15,.23,pale)
+  const big=l>25,edge=big?3.14:2.41,cabin=big?'533925':'ede8d7'
+  const outline=[[-.49,.62],[-.37,1],[.27,1],[.44,.55],[.55,0],[.44,-.55],[.27,-1],[-.37,-1],[-.49,-.62]]
+  for(let i=0;i<outline.length;i++){
+   const V=(j,z)=>{const [u,v]=outline[j%outline.length];return point(u*l,v*edge*(.83+z*.08),z)}
+   face('303436',V(i,-.31),V(i+1,-.31),V(i+1,2.15),V(i,2.15))
+   face('59493c',point(0,0,2.15),V(i,2.15),V(i+1,2.15))
+   face(pale,V(i,1.75),V(i+1,1.75),V(i+1,1.91),V(i,1.91))
   }
-  solid(-l*.05,0,1.91,l*.9,5.89,.2,wood)
-  solid(-l*.24,0,2.1,5,4,2.14,pale)
-  for(const u of [-.14*l,.23*l]){
-   ring(u,0,2,.23,20,.084,wood)
-   for(const h of [10,14,18])solid(u,0,h,.14,13-h*.38,.15,wood)
-   for(const s of [-1,1])beam([u,0,21],[u+s*5,s*2.5,2],.062,iron)
+  solid(-.23*l,0,2.14,l*.39,edge*1.45,1.91,cabin)
+  solid(-.23*l,0,4.05,l*.41,edge*1.55,.18,'343335')
+  for(const d of [-1,1])for(let i=0;i<5;i++)solid(-.37*l+i*.07*l,d*edge*.73,2.89,.81,.11,.68,'273239')
+  beam([.36*l,0,2.24],[.74*l,0,4.6],.21,wood)
+  for(const u of [-.09*l,.23*l]){
+   const h=big?23:18
+   ring(u,0,2,.23,h-2,.084,wood)
+   if(!big||u>0)for(const k of [.48,.66,.82])solid(u,0,h*k,.14,13-k*8,.15,wood)
+   for(const d of [-1,1])beam([u,0,h-2],[u-2,d*edge*.86,2.22],.074,iron)
+   beam([u,0,h],[.74*l,0,4.6],.055,iron)
   }
  }
  flush('Poroholma • harbour ships')
@@ -311,7 +531,7 @@ function districtDetails(add){
   solid(0,0,.056,4.91,.094,.035,'eee7d7')
   if([1,4,8,14,16,19].includes(row*11+j+5)){
    const [u,v]=court(row?9:-2,j*2.56+1.28)
-   car(u,v,row?159:-20,j+12)
+   car(u,v,row?159.6:-20.4,j+12)
   }
  }
  for(const v of [-10.2,-4,4.4,11.4]){
@@ -323,7 +543,7 @@ function districtDetails(add){
   at(x,y,-20)
   ring(0,0,-1.7,.78,1.9+.16*sin(j*4),.58,'948e85',5)
  }
- for(const [x,y,h] of [[-2115,1248,10],[-2123,1244,12],[-2157,1252,11],[-2151,1244,14],[-2140,1232,13],[-2131,1235,12],[-2110,1234,11],[-2181,1232,13],[-2172,1245,12],[-2099,1028,9],[-2090,1025,11],[-2086,1018,8],[-2073,1014,12],[-2067,1021,8],[-2063,1014,9],[-2121,1030,8]])tree(x,y,h)
+ for(const [x,y,h] of [[-2115,1248,10],[-2123,1244,12],[-2157,1252,11],[-2151,1244,14],[-2140,1232,13],[-2131,1235,12],[-2110,1234,11],[-2189,1232,13],[-2185,1256,12],[-2099,1028,9],[-2090,1025,11],[-2086,1018,8],[-2073,1014,12],[-2067,1021,8],[-2063,1014,9],[-2121,1030,8]])tree(x,y,h)
  flush('Syväraumanlahti • quay')
  // The open-air pool has a 50 m basin aligned with the surveyed footprint.
  // Level the slab against the highest sample in its footprint.
@@ -346,7 +566,15 @@ function districtDetails(add){
    solid(25,s*1.6,h+.85,2.95,.064,.08,pale)
    for(let k=0;k<4;k++)solid(23.6+k*.94,s*1.6,h,.058,.06,.88,pale)
   }
-  for(let k=0;k<10;k++)solid(26.36,0,h-k*.34,.12,.87,.054,iron)
+  // Alternating stair flights and landings behind the diving platforms.
+  const dir=j%2?-1:1,base=j?h-3.47:.43
+  solid(26.8,dir*1.04,h-.19,.94,1.08,.19,pale)
+  for(const x of [26.47,27.23]){
+   beam([x,-dir*1.04,base],[x,dir*1.04,h],.09,iron)
+   beam([x,-dir*1.04,base+.88],[x,dir*1.04,h+.88],.055,pale)
+   for(const r of [0,.5,1])solid(x,dir*(2*r-1)*1.04,base+r*(h-base),.06,.06,.88,pale)
+  }
+  for(let k=1;k<=12;k++)solid(26.85,dir*(k/6-1)*1.04,base+k*(h-base)/12-.06,.82,.21,.06,'737c7c')
  }
  for(let i=0;i<8;i++)solid(-24.57,-8.19+i*2.35,.59,.56,.58,.35,'dbe7db')
  for(let s of [-1,1]){
@@ -393,27 +621,71 @@ function districtDetails(add){
  flush('Otanlahti • beach')
 
  // Three seating sectors follow the fan-shaped roof.
- at(-1912,1043,-35)
+ at(-1917,1042.8,-35)
  for(let i=0;i<24;i++){
-  const arc=(j,r,z)=>point(r*sin((j-12)*.064),-r*cos((j-12)*.064),z)
+  const arc=(j,r,z)=>point(r*sin((j-12)*.066),-r*cos((j-12)*.066),z)
   for(let j=0;j<12;j++){
    const r=10+j*.88,h=j*.32
    face('84776a',arc(i,r,h),arc(i+1,r,h),arc(i+1,r+.89,h),arc(i,r+.89,h))
    face('a59c90',arc(i,r,h-.34),arc(i+1,r,h-.34),arc(i+1,r,h),arc(i,r,h))
-   if(i%8)face(wood,arc(i,r+.23,h+.46),arc(i+1,r+.23,h+.46),arc(i+1,r+.74,h+.46),arc(i,r+.74,h+.46))
+   if(i%8)face("675746",arc(i,r+.23,h),arc(i+1,r+.23,h),arc(i+1,r+.23,h+.39),arc(i,r+.23,h+.39))
+   if(i%8)face(wood,arc(i,r+.23,h+.39),arc(i+1,r+.23,h+.39),arc(i+1,r+.74,h+.39),arc(i,r+.74,h+.39))
   }
-  face('575353',arc(i,9,7),arc(i+1,9,7),arc(i+1,21,8.35),arc(i,21,8.35))
-  if(i%4===0)ring(20*sin((i-12)*.064),-20*cos((i-12)*.064),-.3,.14,8.63,.14,wood)
+  // Closed edges on the end sections and solid bench fronts.
+  if(i===0||i===23){
+   const b=i===0?0:24
+   for(let j=0;j<12;j++){
+    const r=10+j*.88,h=j*.32
+    face('655749',arc(b,r,-1),arc(b,r+.88,-1),arc(b,r+.88,h),arc(b,r,h))
+   }
+  }
+  face('746654',arc(i,20.56,-1),arc(i+1,20.56,-1),arc(i+1,20.56,3.52),arc(i,20.56,3.52))
+  const lip=j=>point(22*sin((j-12)*.066),-7,8.93)
+  face('536064',lip(i),lip(i+1),arc(i+1,22,7.44),arc(i,22,7.44))
+  if(i%3===0)beam([22*sin((i-12)*.066),-7,8.96],[22*sin((i-12)*.066),-22*cos((i-12)*.066),7.48],.064,'718083')
+  if(i%4===0)ring(20*sin((i-12)*.066),-20*cos((i-12)*.066),-.3,.14,7.9,.14,wood)
  }
- solid(0,-4,-.54,16,8,1.08,wood);solid(0,.1,0,15,.3,5,'594535')
+ solid(0,-7,7.44,31.44,.32,1.52,'e4a344')
+ for(const d of [-1,1])solid(d*15.42,-7,-.45,.38,.38,8.2,wood)
+ solid(0,-7,8.98,31.54,.4,.14,'e4e0d4')
+ for(const d of [-1,1]){
+  beam([15.42*d,-7,4.7],[15.42*d,-11,8.37],.21,wood)
+  beam([15.42*d,-7,8.95],[15.65*d,-15.45,7.48],.18,'d4d1cb')
+ }
+ // Dark backstage hut and painted scenic flats, August 2023.
+ solid(1,1.8,-1.2,6.65,4.9,5.91,'282d30')
+ solid(1,1.8,4.71,7.08,5.21,.2,'222f40')
+ solid(1,4.35,2.4,6.92,.58,.18,'967d53')
+ solid(1,4.31,1.08,4.9,.2,1.27,'275341')
+ solid(-.7,-1.17,-.76,12,.23,5.27,'273543')
+ solid(-.7,-1.17,4.51,12,.3,.22,'d39836')
+ for(const x of [-6.52,-2.62,1.26,5.12]){
+  solid(x,-1.17,.08,.19,.36,4.43,'e2a53f')
+  if(x<5)for(const y of [-1.31,-1.03]){
+   solid(x+1.94,y,2.66,1.8,.07,1.42,'eae2ca')
+   for(const a of [-.4,.4])solid(x+1.94+a,y+(y<-1.2?-.05:.05),2.75,.71,.05,1.24,'415366')
+  }
+ }
+ for(const x of [-10.2,9.4]){
+  const u=x*.85,v=x*1.51
+  face('e8e4d7',point(u,1,-1),point(v,-7,-1),point(v,-7,1.96),point(u,1,1.96))
+  beam([u,1,1.96],[v,-7,1.96],.12,'aea99e')
+  for(const t of [0,.5,1])solid(u+(v-u)*t,1-8*t,-1,.13,.13,3,'897763')
+ }
  view('Kesäteatteri',-1922,1033,3,146,29,53)
  flush('Rauman kesäteatteri')
+ const lampFace=(...args)=>{
+  const k=types.length
+  solid(...args)
+  types.fill(76,k)
+ }
  for(const [x,y,a,l,w,type] of pitches){
+  const grade=typeof fieldGrade==='function'?fieldGrade(x,y):elevation(x,y)
   const Q=frame(x,y,a)
   for(let s of [-1,1]){
    const net=['volley','padel','tennis'].includes(type)
    const [u,v]=Q(net?0:s*l/2,net?s*w/2:0)
-   at(u,v,a)
+   at(u,v,a,grade)
    if(type==='football'||type==='rink'||type==='training'){
     const r=type==='rink'?1.1:3.66,h=type==='rink'?1.4:2.44
     for(let b of [-r,r]){
@@ -431,23 +703,33 @@ function districtDetails(add){
    }
    for(let b of [-1,1]){
     const [X,Y]=Q(l*.43*s,(x===-1743?46.3:w*.5+2.6)*b)
-    at(X,Y,a)
-    if(net||type==='training')continue
+    if(net||type==='training'||type==='rink')continue
+    // Local -b faces the pitch. Tilt the complete grid including its lenses.
+    const bearing=Math.atan2(l*.43,w*.5+2.6)
+    const upright=at(X,Y,a-s*b*bearing/rad,grade)
+    const tilt=(z,reach)=>{
+     const angle=Math.atan2(z,reach),C=cos(angle),S=b*sin(angle)
+     point=(u,v,h)=>upright(u,v*C-(h-z)*S,z+v*S+(h-z)*C)
+    }
     if(x===-432){
-     ring(0,0,-.6,.27,20.6,.12,light,8)
-     for(const side of [-1,1])beam([0,0,17],[side*2.35,0,22],.092,light)
+     ring(0,0,-.6,.32,26.6,.15,light,8)
+     for(const side of [-1,1])beam([0,0,22],[side*2.35,0,28],.092,light)
+     tilt(27.27,hypot(X-x,Y-y))
+     addBeam?.(point(0,-b*.3,27.27),[x,y,grade])
      for(let j=0;j<4;j++){
-      solid(0,0,20+j*.68,4.92,.1,.09,light)
+      solid(0,0,26+j*.68,4.92,.1,.09,light)
       for(let k=0;k<6;k++){
-       solid((k-2.5)*.81,0,20+j*.68,.55,.44,.51,iron)
-       solid((k-2.5)*.81,-b*.24,20.06+j*.68,.48,.06,.42,pale)
+       solid((k-2.5)*.81,0,26+j*.68,.55,.44,.51,iron)
+       lampFace((k-2.5)*.81,-b*.24,26.01+j*.68,.48,.06,.42,pale)
       }
      }
      continue
     }
     ring(0,0,-.6,.18,12.6,.10,light,8)
+    tilt(12.34,hypot(X-x,Y-y))
     solid(0,0,11.86,2.4,.46,.97,iron)
     for(let i=-1;i<=1;i++)solid(i*.74,-b*.25,12,.62,.06,.55,pale)
+    point=upright
     if(type==='pesis')for(let j=0;j<10;j++)ring(j*s*-.95,0,0,.052,4,.052,iron,5)
    }
   }
@@ -610,6 +892,32 @@ function districtDetails(add){
  }
  for(let i=0;i<10;i++)tree(606+5*i,-25+1.5*sin(i),8+1.7*cos(i))
  flush('Kaunisjärvenpuisto • leikkikenttä')
+ // Churchyard inside Vanhankirkonkatu. Leave both approaches open.
+ const boundary=[[210,-129],[218,-131],[224,-136],[232,-137],[248,-140],[259,-144],[269,-151],[277,-161]]
+ for(let j=1;j<boundary.length;j++){
+  if(j===2||j===3)continue
+  const [x,y]=boundary[j-1],[u,v]=boundary[j],n=Math.ceil(hypot(u-x,v-y)/1.44)
+  for(let k=0;k<n;k++){
+   const r=(k+.5)/n
+   at(x+(u-x)*r,y+(v-y)*r,Math.atan2(v-y,u-x)/rad)
+   solid(0,0,-.27,hypot(u-x,v-y)/n+.015,.84,.93+.12*sin(3*k+j),['938f82','888678','77776e'][(k+j)%3])
+  }
+ }
+ for(const x of [217.9,232.2]){
+  at(x,x<220?-131:-137,-18)
+  solid(0,0,-.2,.92,.92,1.62,'98978b')
+ }
+ bench(239,-140,-14)
+ at(241,-140.5);ring(0,0,0,.26,.88,.28,iron,7)
+ for(const [x,y] of [[216,-149],[235,-146],[251,-146],[271,-167],[237,-186]])tree(x,y,10+sin(x)*2)
+ // Tables lining the Kalatori awnings, with a gap at each door.
+ for(const j of [1,2,4,5,6,8,9]){
+  at(221.6+j*2.53,-111.36-j*.87,-19)
+  solid(0,0,.04,.12,.12,.73,iron)
+  solid(0,0,.77,1.02,.72,.07,wood)
+  for(const s of [-1,1])solid(s*.81,0,.05,.41,.54,.42,iron)
+ }
+ flush('Kalatori • kirkkomaa')
  // Puistokahvila tables, low hedges and avenue trees.
  at(-553,207,-38)
  for(let j=-2;j<=2;j++){
@@ -621,6 +929,16 @@ function districtDetails(add){
  for(let j=0;j<8;j++){
   tree(-606+j*11,151+1.8*cos(j),10+1.7*cos(2*j))
   tree(-534+j*6,205-j*7,11+1.7*sin(j))
+ }
+ at(-553,207,-38)
+ for(const u of [-7,0,7]){
+  solid(u,-9.6,-.25,5.7,.67,1.06,'48642f')
+  for(const s of [-1,1]){
+   solid(u+s*2.57,-11.2,-.25,.58,3.1,1.04,'567437')
+   solid(u+s*1.07,-11.68,.04,.14,.14,.74,iron)
+   solid(u+s*1.07,-11.68,.78,1.52,.88,.08,pale)
+   for(const r of [-1,1])solid(u+s*1.07,-11.68+r*.78,.08,1.37,.36,.38,wood)
+  }
  }
  flush('Puistokahvila')
  // Floating fingers inside the small-boat basin west of Syväraumankatu.
@@ -634,6 +952,25 @@ function districtDetails(add){
  for(let i=0;i<11;i++)tree(-1407+i*10,1578+i*.54,9+sin(i)*2)
  for(let i=0;i<8;i++)tree(-1503+i*8,1485+3*cos(i),7+2*sin(i))
  flush('Lönnströminpuisto • ranta')
+ const sinko=frame(-1244,1278.7,-35)
+ for(const x of [4,20,36,52,68,84,100]){
+  const end=76+x*.29
+  for(let y=59;y<end;y+=2.7){
+   const [u,v]=sinko(x,y)
+   at(u,v,-35)
+   solid(0,0,-.18,1.45,2.74,.34,'8d6257')
+   for(const side of [-1,1])solid(side*3.1,0,.079,4.73,.085,.025,'ded9ce')
+  }
+  for(let y=61;y<end;y+=10.8){
+   const [u,v]=sinko(x,y)
+   tree(u,v,3.72+.57*cos(x+y))
+  }
+ }
+ for(const x of [31,36,41]){
+  const [u,v]=sinko(x,87)
+  at(u,v);ring(0,0,-.3,.103,10.1,.059,'dedddb',5)
+ }
+ flush('Sinkokatu • Ouman')
  // Pohjoiskehän koulu crosses the DEM border. Retain the complete surveyed footprint.
  const school=[[-675.6, 2808.3], [-655.6, 2829.1], [-617.0, 2793.2], [-614.4, 2827.5], [-575.2, 2823.7], [-575.7, 2816.6], [-554.4, 2814.8], [-555.1, 2802.7], [-544.1, 2802.0], [-544.9, 2790.6], [-496.2, 2802.0], [-488.6, 2773.6], [-526.2, 2763.7], [-523.1, 2750.6], [-548.2, 2744.6], [-550.9, 2754.6], [-548.4, 2755.0], [-551.3, 2764.5], [-578.5, 2766.7], [-580.8, 2738.4], [-607.1, 2740.5], [-604.5, 2770.8], [-617.9, 2771.8], [-649.7, 2738.7], [-671.3, 2760.5], [-649.2, 2782.9]]
  const baseSchool=4
@@ -666,6 +1003,44 @@ function districtDetails(add){
  for(const [x,y] of [[-632,2730],[-621,2725],[-547,2717],[-516,2726],[-494,2751]])tree(x,y,5.2+sin(x))
  at(-565,2748,-5,baseSchool)
  for(let j=0;j<3;j++)ring(j*2,0,0,.86,2+j,.84,['da4732','efb82a','5d9bb5'][j],7)
+ // Colored yard markings near the drop-off in front of the yellow wing.
+ // The drive wraps a narrow oval lawn. Sample the apron against the
+ // terrain rather than inheriting the building's roof datum.
+ const yard=frame(-535,2735,14)
+ function paving(x,y,h){
+  const [u,v]=yard(x,y)
+  return [u,v,elevation(u,v)+h]
+ }
+ for(let i=0;i<30;i++){
+  const oval=(n,r,h)=>{
+   const a=n*pi/15
+   return paving(35*cos(a),r*sin(a),h)
+  }
+  face('878481',oval(i,7,.16),oval(i+1,7,.16),oval(i+1,12,.16),oval(i,12,.16))
+  const a=i*pi/15,b=(i+1)*pi/15
+  const rim=t=>paving(35*cos(t),7*sin(t),.17)
+  face('729446',paving(0,0,.17),rim(a),rim(b))
+ }
+ for(let j=0;j<3;j++){
+  const r=4.4-j*1.35,h=.27+j*.046
+  for(let i=0;i<18;i++){
+   const q=n=>paving(6+r*cos(n*pi/9),r*sin(n*pi/9),h)
+   face(['e7a53a','c85832','f4bd45'][j],paving(6,0,h),q(i),q(i+1))
+  }
+ }
+ for(let i=0;i<6;i++){
+  const x=-17+i*1.8
+  face(['82a669','adbb67','719c83'][i%3],paving(x,-2,.26),paving(x+1.6,-2,.26),paving(x+1.6,2,.26),paving(x,2,.26))
+ }
+ at(-565,2750,-5,baseSchool)
+ solid(0,0,-.8,27,26,.99,'b5ada1')
+ for(let j=-2;j<=2;j++)solid(j*5,13.4,1.2,4.78,.31,2.52,'45606b')
+ at(-536,2759,14,baseSchool)
+ for(let j=-2;j<=2;j++)solid(j*4,-11.08,7.44,2.4,.19,1.48,'52626a')
+ for(let i=0;i<8;i++){
+  const x=-587+i*6,y=2701+4*sin(i*.46)
+  at(x,y);ring(0,0,-.85,2.9,1.6+.5*sin(i),1.25,'908779',6)
+ }
  flush('Pohjoiskehän koulu')
 
  // Rauman saha. Chip stockpiles below the conveyor and log storage lanes.
@@ -716,6 +1091,13 @@ function districtDetails(add){
   const x=-3398+3*i,y=2608+5*sin(i*.7)
   at(x,y);ring(0,0,-1.2,3.7,1.8+.5*sin(i),1.5,'958e82',6)
  }
+ // Exposed granite and low juniper along the club's western point.
+ for(let j=0;j<10;j++){
+  const x=-3394+j*4.4,y=2614+sin(j*3)*2.1
+  if(elevation(x,y)<-datum+.65)continue
+  at(x,y)
+  ring(0,0,-.57,2.1+.44*cos(j),1.31+.35*sin(j),1.14,j%2?'536d43':'70854a',6,8)
+ }
  // One draw range for the seasonal moorings here.
  const endsPursi=[types.length]
  for(const x of [-3211,-3153])for(let i=1;i<7;i++)for(const side of [-1,1]){
@@ -741,6 +1123,21 @@ function districtDetails(add){
   face('d04534',point(0,0,2.3),point(.82,.05,2.09),point(0,0,1.87))
  }
  flush('Rauma Golf • viirit')
+ // July 2022 DJI lake approach. Keep the centre under the wires clear.
+ for(const [x,y,a,l] of [[1275.4,-88.75,58.8,31.9],[1290.15,-96.8,59,31.05]]){
+  const shed=frame(x,y,a)
+  for(const slot of [0,2,3,6,9,10]){
+   const [u,v]=shed((slot-5.5)*l/12,0)
+   car(u,v,a-90,slot)
+  }
+ }
+ const lakeCourt=frame(1176,-267,-30)
+ for(const y of [-18,-3,3,18])for(let i=-10;i<9;i++){
+  const [x,v]=lakeCourt((i+.5)*2.65,y)
+  if(((Math.imul(i+37,73856093)^Math.imul(y,19349663))>>>0)%101<39)car(x,v,y>0?60:240,i)
+ }
+ for(const [x,y,h] of [[1148,-234,11],[1157,-228,13],[1164,-223,9],[1195,-212,12],[1203,-204,14],[1213,-191,10],[1234,-217,12],[1240,-225,11],[1254,-241,13],[1276,-260,10],[1270,-272,11],[1264,-282,9],[1240,-293,11],[1232,-304,12],[1211,-316,10],[1191,-320,9]])tree(x,y,h)
+ flush('Kyärintie • rantapiha')
  // Äyhöjärvi. Sparse, pale birches along the western path.
  for(const [x,y,h] of [[1259.7, -587.0, 12.699999809265137], [1266.2, -570.2, 11.800000190734863], [1274.7, -550.6, 9.899999618530273], [1290.4, -524.8, 13.0], [1306.7, -504.9, 8.899999618530273], [1321.2, -483.5, 9.0], [1340.6, -447.3, 12.699999809265137], [1349.0, -431.4, 12.5], [1365.7, -399.5, 10.5], [1375.7, -380.6, 12.899999618530273], [1390.9, -368.3, 13.0], [1399.4, -352.5, 12.699999809265137], [1404.0, -328.4, 5.900000095367432], [1414.8, -304.9, 13.0], [1421.8, -287.2, 9.300000190734863], [1428.6, -270.5, 5.5], [1435.3, -253.8, 7.599999904632568], [1442.0, -237.1, 7.699999809265137], [1454.2, -227.0, 11.199999809265137], [1453.4, -207.5, 10.0], [1459.8, -190.6, 3.5999999046325684], [1466.8, -172.0, 7.199999809265137], [1472.8, -155.0, 10.800000190734863], [1478.9, -138.1, 13.0], [1488.5, -116.2, 6.699999809265137], [1498.7, -101.4, 5.199999809265137], [1510.9, -86.0, 5.300000190734863], [1529.6, -80.4, 5.400000095367432]]){
   at(x,y)
@@ -841,11 +1238,11 @@ function districtDetails(add){
  }
  view('Uusi linja-autoasema',17,252,2,112,29,79)
  flush('Linja-autoasema')
- for(const [x,y,a,n,m] of [[877,895,24,16,4],[930,979,3,11,1],[-142,486,-5,18,4],[-35,438,5,8,2],[-206,-90,-6,0,0]]){
+ for(const [x,y,a,n,m] of [[930,979,3,11,1],[-35,438,5,8,2],[-206,-90,-6,0,0]]){
   const Q=frame(x,y,a)
   for(let j=0;j<m;j++)for(let i=0;i<n;i++){
    const [X,Y]=Q((i-(n-1)/2)*2.65,(j-(m-1)/2)*12)
-   at(X,Y,a);solid(1.3,0,.08,.092,5,.03,pale)
+   at(X,Y,a);solid(1.325,0,.08,.092,5,.03,pale);if(!i)solid(-1.325,0,.08,.092,5,.03,pale)
    if(sin(i*22.3+j*5.7)>.02)car(X,Y,a+90,i+3*j)
   }
   flush('Pysäköinti '+x)
@@ -864,17 +1261,20 @@ function districtDetails(add){
 // A single lettering atlas for distant retail and factory façades.
 function districtSigns(scene){
  const marks=[
+  [123618355,-822.9,568.5,-812.1,572.3,'forenom','#ece8df',4.49],
   [15688488,-352.5,462.9,-278.2,456.8,'K-CITYMARKET','#bc3931',27],
   [15688491,236.6,466.74,288.5,470.8,'PRISMA','#177338',22],
   [118337736,-518.1,1064.8,-481.5,1080.6,'K-RAUTA','#df641d',14],
   [118337740,-471.4,981,-441.9,994.1,'LIDL','#154091',6],
   [37095322,2.1,411.4,29.1,415.1,"McDonald’s",'#3d413b',7],
-  [114316209,857.8,1011,945.3,1014.9,'Oras','#cc2029',8],
+  [114316209,940.9,1014.7,945.3,1014.9,'Oras','#bc1c32',4.4],
+  [114316209,945.3,1014.9,945.1,1019.3,'Oras','#bc1c32',4.4],
+  [123684087,-516.54,-614.91,-517.5,-624.91,'PICK N PAY','#373737',9.8],
   [122118556,-522.1,-257.34,-507.7,-258.83,'KIRJASTO','#78908f',14],
   [0,-442.25,-743.55,3.98,-5.7,'BUENA VISTA STADION','#ece8df',24],
   [1,-679.1,-759.2,-5.28,-64.75,'TALVIHARJOITTELUHALLI','#737b84',12]]
  const sheet=document.createElement('canvas')
- sheet.width=512;sheet.height=128*marks.length
+ sheet.width=512;sheet.height=128*(marks.length+4)
  const pen=sheet.getContext('2d'),pos=[],uv=[]
  pen.textAlign='center';pen.textBaseline='middle'
  marks.forEach(([id,x,y,u,v,name,col,w],i)=>{
@@ -889,23 +1289,63 @@ function districtSigns(scene){
     h=1.17
    }
   }else{
-   const p=outerHouses.find(h=>h[0]===id)[3]
+   const p=id===123618355?districtPlans[id]?.[9]?.outline||[[-822.9,568.5],[-812.1,572.3],[-825.7,610.8],[-836.5,607.1]]:id===123684087?[[-508.4, -533.6], [-440.0, -540.1], [-440.9, -550.3], [-430.6, -551.2], [-434.7, -593.9], [-435.0, -597.4], [-437.9, -628.1], [-420.0, -629.8], [-421.1, -641.4], [-518.2, -632.2], [-514.6, -594.7], [-519.3, -594.2], [-518.9, -589.5], [-523.7, -589.0], [-522.5, -577.0], [-515.5, -577.6], [-515.0, -572.2], [-512.7, -547.4], [-509.8, -547.7]]:outerHouses.find(h=>h[0]===id)[3]
    z=p.reduce((a,b)=>a+elevation(...b),0)/p.length+districtPlans[id][2]
+   if(id===123684087){z-=.62;h=1.42}
    if(id===122118556)z-=.34
+   if(id===123618355){z-=1.35;h=3.64}
+   if(id===114316209){z+=2.68;h=1.44}
    P=frame((x+u)/2,(y+v)/2,Math.atan2(v-y,u-x)/rad)
   }
+  if(id===123618355){
+   // Use a transparent row of the existing sign atlas.
+   pen.save();pen.translate(256,i*128+3);pen.scale(3.43,1)
+   pen.strokeStyle=pen.fillStyle='#353833';pen.lineWidth=4
+   pen.beginPath();pen.arc(0,29,18,0,Math.PI*2);pen.stroke()
+   pen.beginPath();pen.arc(0,29,8,0,Math.PI*2);pen.stroke()
+   pen.beginPath();pen.moveTo(-8,31);pen.lineTo(-8,58);pen.lineTo(5,54);pen.stroke()
+   pen.font='bold 33px Arial';pen.fillText(name,0,79,139)
+   pen.font='bold 14px Arial';pen.fillText('apartments',0,102,105)
+   pen.restore()
+   const Q=P;P=(s,t,h)=>Q(s-1.92,t+.235,h)
+  }else{
   pen.fillStyle=col;pen.fillRect(0,i*128,512,128)
-  pen.fillStyle=id===0?'#266853':id===1?'#24272d':id===37095322?'#ffcd37':'#fff'
+  pen.fillStyle=id===0?'#266853':id===1?'#24272d':id===37095322||id===123684087?'#ffcd37':'#fff'
   pen.font='bold 92px Arial';pen.fillText(name,256,i*128+68,478)
+  }
   for(const [a,b] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]){
-   pos.push(...P(w*(a-.5),-.36,z-.06-h*(1-b)));uv.push(.01+.98*a,1-(i+.97-b*.94)/marks.length)
+   pos.push(...P(w*(a-.5),id===114316209?-.065:-.36,z-.06-h*(1-b)));uv.push(.01+.98*a,1-(i+.97-b*.94)/(marks.length+4))
   }
  })
+ // The 20 m anniversary graphic shares the sign atlas. Split at
+ // each roof facet so the paint stays flush across the curved barrel.
+ pen.save()
+ pen.translate(256,marks.length*128+256)
+ pen.scale(.882,.882);pen.fillStyle='#5382a3'
+ pen.beginPath();pen.arc(0,0,242,0,2*Math.PI);pen.fill()
+ pen.fillStyle='#f2f2eb';pen.font='italic bold 164px Arial'
+ pen.fillText('580',0,-2)
+ pen.font='bold 34px Arial';pen.fillText('RAUMA',0,-115)
+ const words='RAUMAN KAUPUNKI'
+ for(let i=0;i<words.length;i++){
+  pen.save();pen.rotate((7-i)*.163);pen.fillText(words[i],0,192);pen.restore()
+ }
+ pen.restore()
+ const stadium=frame(-454,-874,-20.4),ground=elevation(-454,-874)
+ for(let j=1;j<=6;j++){
+  const y0=Math.max(7.4,j*4.85),y1=Math.min(31.4,(j+1)*4.85)
+  for(const [u,y] of [[0,y1],[1,y1],[1,y0],[0,y1],[1,y0],[0,y0]]){
+   const f=y/4.85-j
+   const z=16.85-5.25*(j*j+f*(2*j+1))/49
+   pos.push(...stadium(8-u*24,y,ground+z+.055))
+   uv.push(u,(31.4-y)/24*4/(marks.length+4))
+  }
+ }
  const g=new T.BufferGeometry()
  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
  const tex=new T.CanvasTexture(sheet);tex.colorSpace=T.SRGBColorSpace
- const mat=new T.MeshBasicMaterial({map:tex})
+ const mat=new T.MeshBasicMaterial({map:tex,alphaTest:.5})
  const mesh=new T.Mesh(g,mat)
  mesh.name='Building signs'
  scene.add(mesh)

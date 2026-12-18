@@ -11,8 +11,8 @@ function woodlandMeshes(samples,add,scene,material){
   const rings=detail?[[-.73,.78],[-.25,1],[.18,.88],[.67,.67]]:[[-.19,1]]
   rings.forEach(([z,r],j)=>{
    for(let i=0;i<n;i++){
-    const a=2*Math.PI*i/n+.31*(j%2),b=r*(1+.11*sin(i*7+j*3))
-    put(b*cos(a),b*sin(a),z+.069*sin(i*5+j),cos(a),sin(a),z,45,Math.round(188+61*z))
+    const a=2*Math.PI*i/n+.31*(j%2),b=r*(1+(detail?.18:.11)*sin(i*7+j*3))
+    put(b*cos(a),b*sin(a),z+.069*sin(i*5+j),cos(a),sin(a),z,45,Math.round(184+67*z+10*cos(i*7+j*3)))
     const u=1+j*n+i,v=1+j*n+(i+1)%n
     if(!j)idx.push(0,v,u)
     else idx.push(u-n,v-n,u,v-n,v,u)
@@ -94,7 +94,7 @@ function woodlandMeshes(samples,add,scene,material){
   const first=runs.getUint32(t,true),v=runs.getUint16(t+4,true)
   leaves.fill(v&3,first,first+(v>>2))
  }
- const palette=[[.077,.145,.041],[.023,.081,.048],[.061,.132,.071],[.165,.245,.052]]
+ const palette=[[.088,.167,.043],[.037,.109,.045],[.075,.154,.058],[.156,.264,.058]]
  function canopy(X,Y){
   const type=leaves[Y*stride+X]
   const patch=sin(.139*X+.078*Y)+cos(.152*Y-.061*X)+.4*sin(.61*X+.44*Y)
@@ -139,15 +139,22 @@ function woodlandMeshes(samples,add,scene,material){
    const h=height(k)/16,r=((X*127+Y*311+X*Y*71)%251)/251
    const x=X*5-4900+(r-.5)*1.8,y=Y*5-2400+(((X*53+Y*71)%103)/103-.5)*1.8
    const z=elevation(x,y)
-   const b=(.68+.32*Math.min(1,h/9))*(.77+.44*r),species=canopy(X,Y)
+   // Local sky exposure from the four adjacent height samples. Use the
+   // global grid so shared vertices have identical shade across tile seams.
+   const cell=Y*stride+X
+   const shelter=Math.min(1,(Math.max(0,(X?samples[cell-1]:0)-16*h)+
+    Math.max(0,(X<1800?samples[cell+1]:0)-16*h)+
+    Math.max(0,(Y?samples[cell-stride]:0)-16*h)+
+    Math.max(0,(Y<1040?samples[cell+stride]:0)-16*h))/230)
+   const b=(.64+.36*Math.min(1,h/9))*(.72+.55*r)*(1-.18*shelter),species=canopy(X,Y)
    // Open pine understory along the Suvitie approach.
    const open=openStand(x,y)
    // One rolling crown surface. Retain the surveyed holes and break up the skyline.
-   const peak=species===1?.59+.47*r:species===2?.76+.19*r:.66+.32*r
+   const peak=species===1?.55+.53*r:species===2?.71+.29*r:.64+.38*r
    pos.push(x,y,z+(h?h*peak*(1-.96*open):-.62))
    const tint=palette[h<3.6?0:species]
    rgb.push(tint[0]*b,tint[1]*b,tint[2]*b)
-   ao.push(Math.round(148+107*Math.min(1,h/7)))
+   ao.push(Math.round((148+107*Math.min(1,h/7))*(1-.39*shelter)))
    return lookup[k]=ao.length-1
   }
   for(const d of [1,2]){
@@ -179,9 +186,9 @@ function woodlandMeshes(samples,add,scene,material){
    if(!h)continue
    const global=(j+v)*stride+i+u
    const edge=h<5||!samples[global+1]||!samples[global+stride]||!samples[global-1]||!samples[global-stride]
-   if(rand()>(edge?.29:.034))continue
+   if(rand()>(edge?.34:.24))continue
    const x=(i+u)*5-4900+rand()*3.6-1.8,y=(j+v)*5-2400+rand()*3.6-1.8
-   const r=Math.min(edge?2.45:3.85,h*.38)*(.84+.38*rand())
+   const r=Math.min(edge?2.4:2.35,h*.38)*(.84+.38*rand())
    const z=elevation(x,y)
    const open=openStand(x,y)
    const stand=canopy(i+u,j+v)
@@ -192,10 +199,10 @@ function woodlandMeshes(samples,add,scene,material){
     const H=open>.42?Math.max(h,8+rand()*5):h
     plants.push([x,y,z+H*.75,Math.max(r,1.8),Math.max(r*.89,1.6),H*.255,turn,4])
    }else if(open<.42&&stand===1){
-    plants.push([x,y,z+h*.61,r*.87,r*.84,h*.53,turn,3])
+    plants.push([x,y,z+h*.76,r*.98,r*.94,h*.46,turn,3])
    }else if(open>.42||stand===3){
-    plants.push([x,y,z+h*.68,r*.84,r*.73,h*.37,turn,5])
-   }else plants.push([x,y,z+h*.63,r,r*(.85+.28*rand()),h*.4,turn,rand()<.5?0:1])
+    plants.push([x,y,z+h*.82,r*.94,r*.86,h*.34,turn,5])
+   }else plants.push([x,y,z+h*.76,r,r*(.85+.28*rand()),h*.4,turn,rand()<.5?0:1])
    if(edge&&h>4&&rand()<.31)plants.push([x+rand()*2-1,y+rand()*2-1,z+.61,1.6,1.28,1.04,rand()*6.28,2])
   }
   // Keep the shared canopy, thin just its individual accent trees.

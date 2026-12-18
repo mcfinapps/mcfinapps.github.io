@@ -218,6 +218,94 @@ function siteSurface(overlay=false){
 // Shallow vegetated drainage margins, estimated depth in centimetres.
 const swales={"15080792":28,"15040788":28,"15000784":28,"14960780":28,"14920776":28,"14480724":26,"14400716":18,"14360712":23,"14320708":22,"14280704":20,"3040652":25,"3080652":25,"3120652":25,"3160652":25,"3280652":25,"2800648":20,"2840648":22,"3520648":20,"3560648":25,"3600648":22,"2680644":25,"3680644":22,"3720644":22,"3800640":21,"2160624":26,"2080620":21,"2400620":16,"2000616":20,"2320616":25,"1880612":28,"2240612":21,"1800608":22,"2040604":25,"4080604":16,"1920600":22,"1960600":22,"1840596":21,"4160596":15,"4200592":15,"13200588":21,"13120584":27,"13160584":27,"12120580":20,"4360572":28,"12280572":22,"12320572":27,"12640572":27,"12680572":25,"12720572":25,"4400568":21,"13080568":16,"13000564":21,"13040560":20,"12840540":15,"13040540":15,"11680536":26,"12800532":25,"11520528":27,"11560528":22,"12760528":25,"18520500":20,"18560500":25,"18600500":25,"18640500":25,"18680500":25,"18720500":22,"11240496":15,"17920496":22,"17960496":25,"18000496":25,"18040496":25,"18080496":25,"18120496":25,"18160496":22,"17480492":25,"17520492":25,"17560492":25,"17600492":25,"17640492":22,"15560484":25,"15600484":25,"15640484":25,"15680484":20,"4800480":25,"14880480":22,"14920480":25,"14960480":25,"15000480":25,"15040480":25,"15080480":25,"15120480":25,"15160480":25,"14240476":20,"14280476":25,"14320476":25,"14360476":25,"14400476":25,"14440476":25,"14480476":25,"14520476":25,"13600472":20,"13720472":15,"13800472":25,"13840472":25,"13880472":20,"12880468":25,"12920468":25,"12960468":25,"13000468":20,"13040468":20,"13080468":20,"13160468":25,"13200468":25,"13280468":25,"13320468":25,"10760464":27,"10800464":27,"11680464":25,"11720464":25,"11760464":25,"11800464":25,"11840464":25,"11880464":25,"10680460":28,"10440456":20,"10480456":25,"10520456":20,"13160456":20,"13200456":25,"14760456":25,"14800456":25,"14840456":25,"14880456":25,"14920456":25,"14960456":25,"15000456":25,"5120452":20,"9640452":25,"9680452":25,"9720452":25,"9760452":25,"9800452":25,"9840452":22,"11800452":15,"14240452":25,"14280452":25,"14320452":25,"14360452":25,"14400452":25,"14440452":22,"9120448":22,"9160448":25,"9200448":25,"9240448":25,"9280448":25,"9320448":25,"13800448":25,"13840448":25,"8640444":22,"8680444":25,"8720444":25,"8760444":25,"8800444":25,"8840444":25,"12880444":25,"12920444":20,"13080444":20,"13120444":25,"13160444":25,"13200444":25,"13240444":20,"8160440":25,"8200440":25,"8240440":25,"8280440":25,"8320440":25,"8360440":22,"7680436":25,"7720436":25,"7760436":25,"7800436":25,"7840436":25,"7880436":22,"9320436":15,"9600436":33,"9640436":27,"9680436":25,"9720436":25,"9760436":25,"9800436":22,"11240436":20,"11280436":25,"7160432":22,"7200432":25,"7240432":25,"7280432":25,"7320432":25,"7360432":25,"10920432":20,"6680428":22,"6720428":25,"6760428":25,"6800428":20,"6880428":25,"10400428":20,"10520428":20,"10600428":16,"5280424":27,"5320424":27,"6200424":25,"6240424":25,"6280424":25,"6320424":25,"6360424":25,"9560424":22,"9600424":20,"9720424":15,"9800424":20,"13480424":15,"5400420":26,"5720420":25,"5800420":25,"5840420":25,"5880420":25,"5000416":20,"6720416":33,"6760416":33,"6800416":32,"6840416":25,"6880416":25,"6920416":20,"6200412":28,"6240412":33,"6280412":33,"6320412":33,"6360412":27,"6400412":25,"6440412":32,"6480412":33,"6520412":33,"6560412":33,"8000412":15,"5960408":27,"6000408":33,"6040408":33,"6080408":33,"7000404":25,"7040404":25,"13360404":16,"6480400":25,"6520400":25,"6560400":20,"13320400":23,"5920396":16,"13200392":21,"13160388":28,"11760384":15,"13080384":20,"13120384":22,"11840360":20,"12600356":20,"11880352":21,"12480352":20,"11720348":26,"12080344":15,"11720340":27,"11760340":27,"11920332":25,"11680328":15,"11320304":15,"11280300":15,"11000244":15,"10960236":15}
 function roadBatter(x,y){return (swales[x*10000+y]||0)*.01}
+// Derive a flat playing surface from each mapped perimeter, including
+// unmarked courts. Adjacent courts sharing a margin need one common grade.
+let sportsGrid,canalBanks
+function prepareSports(){
+ if(sportsGrid)return
+ sportsGrid=new Map()
+ const plots=[]
+ function plot(loop,power=0){
+  const xs=loop.map(p=>p[0]),ys=loop.map(p=>p[1])
+  const x=(Math.min(...xs)+Math.max(...xs))/2,y=(Math.min(...ys)+Math.max(...ys))/2
+  if(x< -4900||x>4100||y< -2400||y>2800)return
+  plots.push({x,y,loop,power,r:Math.max(...loop.map(([a,b])=>Math.hypot(a-x,b-y))),z:elevation(x,y)})
+ }
+ if(typeof regionalLines!=='undefined')for(const [kind,p] of regionalLines)if(kind==='pitch')plot(p)
+ if(typeof pitches!=='undefined')for(const [x,y,a,l,w] of pitches){
+  const P=frame(x,y,a)
+  plot([P(-l/2,-w/2),P(l/2,-w/2),P(l/2,w/2),P(-l/2,w/2)],fieldPower(x))
+ }
+ for(const p of plots){
+  const near=plots.find(q=>q!==p&&Math.hypot(p.x-q.x,p.y-q.y)<4&&q.power)
+  if(near)p.z=near.z
+  const group=plots.filter(q=>Math.hypot(p.x-q.x,p.y-q.y)<Math.min(33,p.r+q.r+8))
+  p.z=group[0].z
+  const R=p.r+37
+  for(let i=Math.floor((p.x-R)/20);i<=Math.ceil((p.x+R)/20);i++)
+   for(let j=Math.floor((p.y-R)/20);j<=Math.ceil((p.y+R)/20);j++){
+    if(Math.hypot(i*20-p.x,j*20-p.y)>R+6)continue
+    const key=i*10000+j
+    if(!sportsGrid.has(key))sportsGrid.set(key,[])
+    sportsGrid.get(key).push(p)
+    if(typeof tunnelCells!=='undefined')tunnelCells.add(i*20+','+j*20)
+   }
+ }
+}
+function fieldPower(x){
+ return x===-432?.7:0
+}
+function pitchDistance(x,y,loop){
+ let inside=false,best=Infinity
+ for(let i=0,j=loop.length-1;i<loop.length;j=i++){
+  const [a,b]=loop[j],[u,v]=loop[i],dx=u-a,dy=v-b
+  if((b>y)!==(v>y)&&x<a+(y-b)*dx/dy)inside=!inside
+  const t=Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy||1)))
+  best=Math.min(best,(x-a-t*dx)**2+(y-b-t*dy)**2)
+ }
+ return (inside?-1:1)*Math.sqrt(best)
+}
+function fieldGrade(x,y){
+ prepareSports()
+ return sportsGrid.get(Math.floor(x/20)*10000+Math.floor(y/20))?.find(q=>Math.hypot(x-q.x,y-q.y)<1)?.z??elevation(x,y)
+}
+// Ground uses texture colour. Its unused vertex red and green channels
+// carry floodlight falloff and a bank mask without extra texture fetches.
+function finishGround(g){
+ prepareSports()
+ const {position:p,color}=g.attributes
+ if(!canalBanks)canalBanks=features.filter(f=>f[1].natural==='water').map(([,t,loop])=>{
+  const xs=loop.map(a=>a[0]),ys=loop.map(a=>a[1])
+  return {loop,left:Math.min(...xs)-7,right:Math.max(...xs)+7,bottom:Math.min(...ys)-7,top:Math.max(...ys)+7}
+ })
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i)
+  const plots=sportsGrid.get(Math.floor(x/20)*10000+Math.floor(y/20))
+  if(plots){
+   let best=16,z=p.getZ(i),power=0
+   for(const q of plots){
+    const r=Math.hypot(x-q.x,y-q.y)
+    if(r>q.r+16)continue
+    const d=pitchDistance(x,y,q.loop)
+    if(d<best){best=d;z=q.z}
+    if(q.power)power=Math.max(power,q.power*(1-T.MathUtils.smoothstep(d,-3,9))*(.8+.2*r/q.r))
+   }
+   p.setZ(i,T.MathUtils.lerp(z,p.getZ(i),T.MathUtils.smoothstep(best,5.7,16)))
+   color.setX(i,1-power)
+  }
+  if(x< -1753||x>1092||y< -480||y>243)continue
+  for(const q of canalBanks){
+   if(x<q.left||x>q.right||y<q.bottom||y>q.top)continue
+   const d=pitchDistance(x,y,q.loop)
+   if(d<6){
+    color.setY(i,Math.min(color.getY(i),T.MathUtils.smoothstep(d,2,6)))
+    // Suppress DEM shoulders intruding through the reflective water mesh.
+    if(d<1.6)p.setZ(i,Math.min(p.getZ(i),waterZ(x)-.42+Math.max(0,d)*.58))
+   }
+  }
+ }
+ g.computeVertexNormals()
+}
 function terrainMesh(){
  // Sample the original 2 m grid downtown. Decimate only the outer fringe.
  function axis(low,high,min,max){
@@ -270,7 +358,7 @@ function terrainMesh(){
  g.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(p.length).fill(1),3))
  g.setAttribute('kind',new T.Float32BufferAttribute(new Float32Array(n).fill(4),1))
  g.setAttribute('bakedAO',new T.Uint8BufferAttribute(ao,1,true))
- g.computeVertexNormals();return g
+ finishGround(g);return g
 }
 function buildCanal(add){
  const water=features.find(f=>f[1].natural==='water')[2]

@@ -162,8 +162,10 @@ function raumaClimate(ui,paint){
    else{manual=false;live=false;previous=null;lastSeason=-100}
    wasDemo=demo;force=true
   }
+  const opening=demo&&transition?.opening
+  const progress=opening?ui.descent()??1:0
   tick+=dt
-  if(!force&&tick<(demo||sample?.changing ? .065 : .5))return
+  if(!force&&progress<1&&tick<(demo||sample?.changing ? .065 : .5))return
   const delta=tick;tick=0
   if(live)clock=Date.now()
   else if(delta>0&&ui('running').checked){
@@ -188,7 +190,7 @@ function raumaClimate(ui,paint){
    const f=ui.flight()
    if(f&&f!==previous&&ui('running').checked){
     previous=f
-    if(!f.next?.central&&f.duration>22&&performance.now()/1000-lastSeason>65){
+    if(!f.next?.central&&f.next?.kind!=='golden'&&f.duration>22&&performance.now()/1000-lastSeason>65){
      const m=new Date(civil).getUTCMonth()
      // Hold each season between transfers. Catch leaf-out and autumn colour.
      const [month,date]=m<4?[4,17]:m<5?[5,21]:m<9?[9,4]:m<11?[11,21]:[16,17]
@@ -198,7 +200,7 @@ function raumaClimate(ui,paint){
     }
    }
    if(transition){
-    const tr=transition,u=smooth(tr.flight.time,tr.start,tr.start+10)
+    const tr=transition,u=opening?smooth(progress,.12,1):smooth(tr.flight.time,tr.start,tr.start+10)
     // Interpolate civil offset too, so crossing DST never jumps the sun.
     const dest=utc(civil+tr.days)
     state.blend={from:clock,to:dest,u}
@@ -224,6 +226,11 @@ function raumaClimate(ui,paint){
    let breeze=ui.opening?.() ? .06 : .5+.5*sin((civil%D)/D*12*pi+3.45)
    if(ui.earlyTour?.())breeze=Math.min(.32,breeze)
    goal={cloud:mix(.09,.93,breeze)+.05*cold,depth:smooth(Math.abs(state.year-6.1),3.15,5.48),fog:cold*breeze*.32,wet:cold*breeze}
+   if(opening){
+    // Keep snow at the top, then melt it in step with the camera.
+    goal.depth=1-smooth(progress,.15,.96)
+    goal.wet=1-smooth(progress,.22,.62)
+   }
    label=ui('running').checked?'Demo · '+Math.round(state.demoRate)+'× · simulated weather':'Demo · paused · simulated weather'
   }else if(manual){
    const k=ui('sky').value
@@ -239,7 +246,7 @@ function raumaClimate(ui,paint){
   let changing=false
   for(const key of ['cloud','depth','fog','wet']){
    const diff=goal[key]-state[key]
-   state[key]=force||!sample||Math.abs(diff)<.001?goal[key]:mix(state[key],goal[key],1-Math.exp(-delta*(demo?4:1.6)))
+   state[key]=force||opening||!sample||Math.abs(diff)<.001?goal[key]:mix(state[key],goal[key],1-Math.exp(-delta*(demo?4:1.6)))
    changing||=Math.abs(diff)>1e-6
   }
   sample={changing}
@@ -260,14 +267,20 @@ function raumaClimate(ui,paint){
  }
  function init(params){
   started=true;wasDemo=ui('demo').checked
-  if(wasDemo){live=false;clock=utc(Date.parse(ui('day').value+'T00:00Z')+Number(ui('hour').value)*60000)}
+  if(wasDemo){
+   live=false
+   const summer=Date.parse(ui('day').value+'T00:00Z')
+   const start=ui.descent?.()!=null?Date.UTC(new Date(summer).getUTCFullYear(),0,15):summer
+   if(start!==summer)transition={opening:true,days:summer-start}
+   clock=utc(start+Number(ui('hour').value)*60000)
+  }
   else if(['day','hour','sky','snow'].some(k=>params.has('s_'+k)))return select(params.has('s_sky')||params.has('s_snow'))
   sync(0,true)
  }
  ui('day').onchange=ui('hour').oninput=()=>select()
  ui('sky').onchange=ui('snow').oninput=()=>select(true)
  ui('running').onchange=()=>{
-  if(!ui('running').checked){live=false;clock=state.ms;transition=null}
+  if(!ui('running').checked&&!transition?.opening){live=false;clock=state.ms;transition=null}
   sync(0,true)
  }
  ui('live').onclick=()=>{ui.stop();transition=null;wasDemo=false;manual=false;live=true;ui('running').checked=true;sync(0,true)}

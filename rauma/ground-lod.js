@@ -10,7 +10,7 @@ function renderedRoad(t,width){
   return {major,split,lanes,avenue,w:!t.width&&t.highway==='trunk'?Math.max(w,split?lanes*3.55+.65:8.7):w}
 }
 // Fixed memory clipmaps. All levels share metre coordinates and the same vector paths.
-function groundLOD(image,uniforms,renderer){
+function roadPaths(){
  const colors={parking:'#959490',pitch:'#729454',track:'#ae6349',green:'#94b760',tee:'#84aa54',bunker:'#d6c499',fairway:'#789b4c',beach:'#decb9f'}
  // A bridge and the two connecting roads must share a dash origin.
  const joints=new Map()
@@ -298,6 +298,23 @@ function groundLOD(image,uniforms,renderer){
    path.moveTo(A[0],A[1]);path.lineTo(B[0],B[1])
   }
  }
+ // Kyärintie court between the lake-facing slabs and the utility meadow.
+ const court=frame(1176,-267,-30)
+ const pad=new Path2D()
+ for(const [u,v] of [[-36,-23],[35,-23],[35,19],[27,23],[-36,23]])pad.lineTo(...court(u,v))
+ pad.closePath()
+ const yard={path:pad,order:1.55,width:0,color:'#999894',mask:'#00f',dash:[],phase:0,x0:1129,x1:1223,y0:-309,y1:-225}
+ layers.push(yard)
+ const stalls=new Path2D()
+ for(const y of [-18,-3,3,18])for(let j=-10;j<=9;j++){
+  stalls.moveTo(...court(j*2.65,y-2.37));stalls.lineTo(...court(j*2.65,y+2.37))
+ }
+ layers.push({...yard,path:stalls,color:'#d4d1c7',width:.1,order:8})
+ const apron=new Path2D()
+ const sheds=frame(1281.35,-92.85,59)
+ for(const [u,v] of [[-17,-12],[21,-12],[21,15],[-17,15]])apron.lineTo(...sheds(u,v))
+ apron.closePath()
+ layers.push({...yard,path:apron,color:'#96958d',x0:1256,x1:1306,y0:-117,y1:-65})
  // Play yards and painted activity rings, in the same clipmaps as pavement.
  for(const [x,y,a,b,angle] of [[55,1238,8,4,24],[16,1247,11,6,6],[-991,944,9,6,12]]){
   const path=new Path2D()
@@ -387,48 +404,13 @@ function groundLOD(image,uniforms,renderer){
  }
  winter.sort((a,b)=>a.order-b.order)
  layers.sort((a,b)=>a.order-b.order)
- const aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy())
- function level(name,width,height,pixels,rows){
-  const c=document.createElement('canvas')
-  c.width=pixels;c.height=rows
-  const ctx=c.getContext('2d',{alpha:true})
-  // Local material IDs share the existing clipmap transform and mip chain.
-  const mask=name==='roadNear'?document.createElement('canvas'):null
-  if(mask){mask.width=pixels;mask.height=rows}
-  const ids=mask?.getContext('2d',{alpha:false})
-  const material=ids?new T.CanvasTexture(mask):null
-  if(material){material.anisotropy=aniso;uniforms.roadMaterial={value:material}}
-  let wear=name==='regional'?null:c.cloneNode().getContext('2d',{alpha:false})
-  let snow=wear&&new T.CanvasTexture(wear.canvas)
-  if(snow){snow.anisotropy=aniso;uniforms[name+'Snow']={value:snow}}
-  // Ping-pong only the middle wear map. Preserve the last footprint in
-  // world coordinates while new ground illumination fades in.
-  const history=name==='roadMid'
-  if(history){
-   const spare=new T.CanvasTexture(c.cloneNode())
-   spare.anisotropy=aniso
-   uniforms.previousWear={value:spare}
-   uniforms.previousCenter={value:new T.Vector2()}
-   uniforms.poolBlend={value:1}
-  }
-  const texture=new T.CanvasTexture(c)
-  texture.colorSpace=T.SRGBColorSpace
-  texture.minFilter=T.LinearMipmapLinearFilter;texture.anisotropy=aniso
-  uniforms[name]={value:texture}
-  const origin=new T.Vector2(Infinity,Infinity)
-  uniforms[name+'Center']={value:origin}
-  return (x,y)=>{
-   if(Math.max(Math.abs(x-origin.x),Math.abs(y-origin.y))<width*(ids?.15:.24))return
-   if(history&&Number.isFinite(origin.x)){
-    const spare=uniforms.previousWear.value
-    uniforms.previousWear.value=snow
-    uniforms.previousCenter.value.copy(origin)
-    uniforms.roadMidSnow.value=snow=spare
-    wear=spare.image.getContext('2d',{alpha:false})
-    uniforms.poolBlend.value=0
-   }
-   origin.set(x,y)
-   ctx.setTransform(pixels/width,0,0,-rows/height,pixels/2-x*pixels/width,rows/2+y*rows/height)
+ return {layers,winter}
+}
+// ImageBitmap uploads ignore WebGL flipY. Paint the worker pages in GPU row
+// order directly. The ordinary canvas path still uses Three's vertical flip.
+function paintPage(paths,image,ctx,ids,wear,x,y,width,height,pixels,rows,flipped){
+ const {layers,winter}=paths,needWear=!!wear,sy=(flipped?1:-1)*rows/height
+   ctx.setTransform(pixels/width,0,0,sy,pixels/2-x*pixels/width,rows/2-y*sy)
    ctx.fillStyle='#74855e';ctx.fillRect(x-width/2,y-height/2,width,height)
    ctx.save();ctx.scale(1,-1);ctx.drawImage(image,-4900,-2800,9000,5200);ctx.restore()
    if(ids){
@@ -439,14 +421,14 @@ function groundLOD(image,uniforms,renderer){
     if(!a.width){dest.fillStyle=color;dest.fill(a.path);return}
     dest.lineCap=a.order>=8?'butt':'round'
     dest.lineJoin='round'
-    dest.strokeStyle=color;dest.lineWidth=width===1024&&a.order===10?Math.max(.19,a.width):a.width
+    dest.strokeStyle=color;dest.lineWidth=width===1408&&a.order===10?Math.max(.19,a.width):a.width
     dest.setLineDash(a.dash);dest.lineDashOffset=a.phase
     dest.stroke(a.path)
    }
    golfGround(ctx,x,y,width,height)
    for(const a of layers){
     if(a.x1<x-width/2-18||a.x0>x+width/2+18||a.y1<y-height/2-18||a.y0>y+height/2+18)continue
-    if(a.order>=8&&width/pixels>1||a.order===9&&!ids)continue
+    if(a.order>=8&&a.order!==10&&width/pixels>1||a.order===9&&!ids)continue
     if(a.clip){
      if(width/pixels<3){ctx.save();ctx.clip(a.clip);draw(ctx,a,a.color);ctx.restore()}
      continue
@@ -461,7 +443,7 @@ function groundLOD(image,uniforms,renderer){
     if(ids)draw(ids,a,a.mask)
    }
    fieldLines(ctx,x,y,width,height)
-   if(wear){
+   if(needWear){
     wear.setTransform(ctx.getTransform())
     wear.fillStyle='#000';wear.fillRect(x-width/2,y-height/2,width,height)
     for(const a of winter){
@@ -479,18 +461,214 @@ function groundLOD(image,uniforms,renderer){
     }
     drawSpills(wear,x,y,width,height)
     wear.globalCompositeOperation='source-over'
-    snow.needsUpdate=true
    }
-   if(material)material.needsUpdate=true
-   texture.needsUpdate=true
+}
+function pageWorker(){
+ const pi=Math.PI,rad=pi/180,{sin,cos,hypot}=Math
+ let regionalLines,parkingBays,cycleCuts,bridgeWays,golfContours,pitches,fixtures,spills,beamStamp,image,paths
+ const T={MathUtils:{smoothstep(x,a,b){const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)}}}
+ const document={createElement:()=>new OffscreenCanvas(96,96)}
+ const cache={}
+ self.onmessage=({data})=>{
+  if(data.image){
+   ;({regionalLines,parkingBays,cycleCuts,bridgeWays,golfContours,pitches,fixtures,image}=data)
+   paths=roadPaths()
+   self.postMessage({ready:true})
+   return
+  }
+  const {name,x,y,width,pixels,seq}=data
+  spills=data.spills
+  const start=performance.now()
+  const surface=(k,alpha=false)=>cache[name+k]??=new OffscreenCanvas(pixels,pixels).getContext('2d',{alpha})
+  const ctx=surface('color',true),ids=name==='roadNear'?surface('ids'):null,wear=spills?surface('wear'):null
+  paintPage(paths,image,ctx,ids,wear,x,y,width,width,pixels,pixels,true)
+  // WebKit can defer canvas rasterization until the WebGL upload. Finish it
+  // here and transfer ownership of the bytes instead of stalling the renderer.
+  const pages=[ctx,ids,wear].map(c=>{
+   if(!c)return null
+   if(!data.raw)return c.canvas.transferToImageBitmap()
+   const rgba=c.getImageData(0,0,pixels,pixels)
+   return {data:new Uint8Array(rgba.data.buffer),width:pixels,height:pixels}
+  })
+  self.postMessage({name,x,y,seq,pages,ms:performance.now()-start},pages.filter(Boolean).map(p=>p.data?.buffer||p))
+ }
+}
+function groundLOD(image,uniforms,renderer){
+ const paths=roadPaths()
+ let worker,ready=false,serial=0
+ const jobs=new Map(),stats={requests:0,applied:0,rejected:0,sync:0,workerMs:0,error:''}
+ const close=pages=>pages?.forEach(bitmap=>bitmap?.close?.())
+ function fallback(err){
+  stats.error=String(err?.message||err);console.warn('Road worker fallback',stats.error)
+  worker?.terminate();worker=null;ready=false
+  for(const job of jobs.values())close(job.result?.pages)
+  jobs.clear()
+ }
+ async function startWorker(){
+  if(!window.Worker||!window.OffscreenCanvas||!window.createImageBitmap)return
+  try{
+   const source=[roadProfile,renderedRoad,frame,golfGround,fieldLines,drawSpills,roadPaths,paintPage].join('\n')
+   const code='('+pageWorker.toString().replace(' const cache={}',()=>source+'\n const cache={}')+')()'
+   const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+   try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+   worker.onerror=fallback
+   worker.onmessage=({data})=>{
+    if(data.ready){ready=true;return}
+    const job=jobs.get(data.name)
+    if(job?.seq===data.seq)job.result=data
+    else close(data.pages)
+   }
+   const bitmap=await createImageBitmap(image)
+   if(!worker){bitmap.close();return}
+   worker.postMessage({image:bitmap,regionalLines,parkingBays,cycleCuts,bridgeWays,
+    golfContours:golfContours.map(({path,...g})=>g),pitches,fixtures},[bitmap])
+  }catch(err){fallback(err)}
+ }
+ const aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy())
+ function level(name,width,height,pixels,rows){
+  const makeCanvas=()=>{
+   if(name!=='regional'&&typeof OffscreenCanvas==='function'&&/Version\/.*Safari/.test(navigator.userAgent))return new OffscreenCanvas(pixels,rows)
+   const canvas=document.createElement('canvas');canvas.width=pixels;canvas.height=rows;return canvas
+  }
+  const c=makeCanvas()
+  c.width=pixels;c.height=rows
+  const ctx=c.getContext('2d',{alpha:true})
+  // Local material IDs share the existing clipmap transform and mip chain.
+  const mask=name==='roadNear'?makeCanvas():null
+  if(mask){mask.width=pixels;mask.height=rows}
+  const ids=mask?.getContext('2d',{alpha:false})
+  let material=ids?new T.CanvasTexture(mask):null
+  if(material){material.anisotropy=aniso;uniforms.roadMaterial={value:material}}
+  let wear=name==='regional'?null:makeCanvas().getContext('2d',{alpha:false})
+  let snow=wear&&new T.CanvasTexture(wear.canvas)
+  if(snow){snow.anisotropy=aniso;uniforms[name+'Snow']={value:snow}}
+  // Ping-pong only the middle wear map. Preserve the last footprint in
+  // world coordinates while new ground illumination fades in.
+  const history=name==='roadMid'
+  if(history){
+   const spare=new T.CanvasTexture(makeCanvas())
+   spare.anisotropy=aniso
+   uniforms.previousWear={value:spare}
+   uniforms.previousCenter={value:new T.Vector2()}
+   uniforms.poolBlend={value:1}
+  }
+  const texture=new T.CanvasTexture(c)
+  texture.colorSpace=T.SRGBColorSpace
+  texture.minFilter=T.LinearMipmapLinearFilter;texture.anisotropy=aniso
+  uniforms[name]={value:texture}
+  const origin=new T.Vector2(Infinity,Infinity)
+  uniforms[name+'Center']={value:origin}
+  // A dry daylight frame never reads tyre tracks or light pools.
+  // Refresh both before the first wet or dusk frame, even at rest.
+  let spareMask=null
+  let stale=false,revision=0
+  // The GPU holds one complete page per level. Keep the CPU canvas for
+  // first paint, teleport and worker failure only.
+  const surfaces=new Map()
+  function publish(tex,canvas,bitmap){
+   tex.image?.close?.()
+   tex.isDataTexture=!!bitmap?.data
+   tex.image=bitmap||canvas
+   tex.flipY=!bitmap
+   tex.needsUpdate=true
+  }
+  if(history){
+   surfaces.set(snow,wear.canvas)
+   const spare=uniforms.previousWear.value
+   surfaces.set(spare,spare.image)
+  }
+  return (x,y)=>{
+   const needWear=!!wear&&(uniforms.coverage.value>0||uniforms.night.value>.001)
+   const waking=needWear&&stale
+   const gap=(u,v)=>Math.max(Math.abs(x-u),Math.abs(y-v))
+   const delta=gap(origin.x,origin.y),step=ids?52:160
+   const dirty=ids&&needWear&&revision!==(uniforms.roadRevision||0)
+   let pages=null
+   const job=jobs.get(name)
+   if(job&&!job.result&&performance.now()-job.start>2500)fallback('Page timeout')
+   if(job?.result&&ready){
+    const result=job.result
+    // Stage the material IDs separately on WebKit. Keep the current
+    // mask active until its matching colour and centre are ready.
+    if(material&&result.pages[1]?.data&&!job.staged&&gap(result.x,result.y)<step){
+     if(!spareMask){
+      spareMask=new T.Texture()
+      spareMask.anisotropy=aniso
+     }
+     publish(spareMask,null,result.pages[1])
+     renderer.initTexture(spareMask)
+     job.staged=true
+     return
+    }
+    jobs.delete(name)
+    if(!!result.pages[2]===needWear&&gap(result.x,result.y)<step&&
+      (gap(result.x,result.y)<delta||dirty||waking)){
+     pages=result.pages;x=result.x;y=result.y
+     revision=job.revision;stats.applied++;stats.workerMs+=result.ms
+    }else{close(result.pages);stats.rejected++}
+   }
+   if(!pages){
+    if(!waking&&!dirty&&delta<step)return
+    if(ready&&wear&&!waking&&delta<(ids?116:340)){
+     if(!jobs.has(name)){
+      const seq=++serial
+      jobs.set(name,{seq,revision:uniforms.roadRevision||0,start:performance.now()})
+      stats.requests++
+      try{
+       const local=needWear?spills.filter(([a,b])=>Math.abs(x-a)<width/2+14&&Math.abs(y-b)<height/2+14):null
+       worker.postMessage({name,x,y,width,pixels,seq,spills:local,raw:/Version\/.*Safari/.test(navigator.userAgent)})
+       return
+      }catch(err){fallback(err)}
+     }else return
+    }
+    if(jobs.has(name))jobs.delete(name)
+    revision=uniforms.roadRevision||0
+    stats.sync++
+   }
+   stale=!needWear
+   if(history&&needWear&&!waking&&Number.isFinite(origin.x)){
+    const spare=uniforms.previousWear.value
+    uniforms.previousWear.value=snow
+    uniforms.previousCenter.value.copy(origin)
+    uniforms.roadMidSnow.value=snow=spare
+    wear=surfaces.get(spare).getContext('2d')
+    uniforms.poolBlend.value=0
+   }
+   if(history&&(!needWear||waking))uniforms.poolBlend.value=1
+   origin.set(x,y)
+   if(!pages)paintPage(paths,image,ctx,ids,needWear?wear:null,x,y,width,height,pixels,rows,false)
+   if(needWear)publish(snow,wear.canvas,pages?.[2])
+   if(pages&&job.staged){
+    const previous=material
+    uniforms.roadMaterial.value=material=spareMask
+    spareMask=previous
+   }else if(material)publish(material,mask,pages?.[1])
+   publish(texture,c,pages?.[0])
   }
  }
  level('regional',9000,5200,4050,2340)(-400,200)
- const mid=level('roadMid',1024,1024,1536,1536),near=level('roadNear',320,320,1920,1920)
- return (camera,target,layer)=>{
-  // Snap to whole texels so strokes stay stable when the coverage moves.
-  const x=Math.round(camera.x*.6+target.x*.4),y=Math.round(camera.y*.6+target.y*.4)
-  if(layer!=='near')if(camera.z<3200||!Number.isFinite(uniforms.roadMidCenter.value.x))mid(2*Math.round(x/2),2*Math.round(y/2))
-  if(layer!=='mid')if(camera.z<900||!Number.isFinite(uniforms.roadNearCenter.value.x))near(Math.round(camera.x*.32+target.x*.68),Math.round(camera.y*.32+target.y*.68))
+ // WebKit transfers raw RGBA pages. Limit upload bandwidth while
+ // keeping the same world coverage and texel-aligned two-metre steps.
+ const rawPages=/Version\/.*Safari/.test(navigator.userAgent)
+ const m=rawPages?1408:2112,n=rawPages?1536:2304
+ const mid=level('roadMid',1408,1408,m,m),near=level('roadNear',512,512,n,n)
+ let wasActive=false
+ let started=false
+ function refresh(camera,target){
+  if(!started){started=true;setTimeout(startWorker,0)}
+  const focus=uniforms.roadFocus.value
+  const dx=target.x-camera.x,dy=target.y-camera.y
+  const f=Math.min(.65,110/Math.max(1,Math.hypot(dx,dy)))
+  const x=camera.x+dx*f,y=camera.y+dy*f
+  focus.set(x,y)
+  const mx=2*Math.round(x/2),my=2*Math.round(y/2)
+  const n=uniforms.roadNearCenter.value
+  const active=uniforms.coverage.value>0||uniforms.night.value>.001
+  const wake=active&&!wasActive
+  wasActive=active
+  mid(mx,my)
+  if(wake||camera.z<900||!Number.isFinite(n.x))near(mx,my)
  }
+ refresh.stats=()=>({...stats,ready,pending:jobs.size})
+ return refresh
 }

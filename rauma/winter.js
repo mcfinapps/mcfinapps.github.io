@@ -51,6 +51,14 @@ function winterLayer(scene,coverage,patchShadows){
   for(const v of outward.values())v.normalize()
   for(const [a,b] of edges.values()){
    const steps=6
+   // The same exposed ends drive both the overhanging lip and its fall line.
+   const load=p=>Math.max(0,Math.sin(.21*p[0]+.14*p[1])*.79+Math.cos(.4*p[1])*.53-.31)
+   const len=Math.hypot(b[0]-a[0],b[1]-a[1])
+   if(len>5&&Math.abs(a[2]-b[2])<.45&&Math.max(load(a),load(b))>.49){
+    const t=load(a)>load(b)?.27:.73,angle=Math.atan2(b[1]-a[1],b[0]-a[0])
+    const x=a[0]+t*(b[0]-a[0])+.64*Math.sin(angle),y=a[1]+t*(b[1]-a[1])-.64*Math.cos(angle)
+    if(bankDistance(x,y)>2)details.fall(x,y,angle,Math.min(2.35,len*.23))
+   }
    if(!outward.has(a.join(','))||!outward.has(b.join(',')))continue
    for(let j=0;j<=steps;j++){
     const angle=Math.PI*j/steps
@@ -58,9 +66,10 @@ function winterLayer(scene,coverage,patchShadows){
     for(const p of [a,b]){
      const v=outward.get(p.join(','))
      const depth=.37+.026*Math.sin(p[0]*.74+p[1]*.3)
-     const reach=Math.sin(angle)*depth*.84
+     const sag=load(p)
+     const reach=Math.sin(angle)*depth*(.84+.86*sag)
      vertices.push(...p)
-     lift.push(reach*v.x,reach*v.y,depth*.5*(1+Math.cos(angle)))
+     lift.push(reach*v.x,reach*v.y,depth*.5*(1+Math.cos(angle))-.42*sag*Math.sin(angle)**2*(j/steps))
     }
     if(j)indices.push(index-2,index,index-1,index-1,index,index+1)
    }
@@ -186,13 +195,13 @@ function winterDetails(scene,patchShadows){
      const f=Math.max(0,Math.min(q.l,(x-q.x)*q.u+(y-q.y)*q.v))
      return Math.hypot(x-q.x-f*q.u,y-q.y-f*q.v)<q.r+.9
     }))continue
-    const large=rand()<.16,count=large?5:1+Math.floor(rand()*4)
-    const height=large?1.18+.65*rand():.34+.48*rand()
+    const large=rand()<.24,count=large?5:1+Math.floor(rand()*4)
+    const height=large?1.48+1.12*rand():.34+.48*rand()
     for(let i=0;i<count;i++){
-     const off=(i-(count-1)*.5)*(.68+.35*rand()),lat=side*((large?.43:.1)+.33*(rand()-.5))
+     const off=(i-(count-1)*.5)*(.68+.35*rand()),lat=side*((large?.71:.1)+.33*(rand()-.5))
      const a=x+s.u*off-s.v*lat,b=y+s.v*off+s.u*lat
      const f=1-.23*Math.abs(off)
-     add(a,b,elevation(a,b),Math.atan2(s.v,s.u)+.36*(rand()-.5),.72+.82*rand(),(large?1.03:.42)+.35*rand(),height*f*(.78+.29*rand()))
+     add(a,b,elevation(a,b),Math.atan2(s.v,s.u)+.36*(rand()-.5),.72+.82*rand(),(large?1.32:.42)+.35*rand(),height*f*(.78+.29*rand()))
     }
    }
   }
@@ -229,5 +238,10 @@ function winterDetails(scene,patchShadows){
    }
   }
  }
- return {collect,finish}
+ function fall(x,y,angle,w){
+  add(x,y,elevation(x,y),angle,w,.86,.92)
+  const u=x+w*.74*Math.cos(angle),v=y+w*.74*Math.sin(angle)
+  add(u,v,elevation(u,v),angle,w*.66,.63,.54)
+ }
+ return {collect,finish,fall}
 }

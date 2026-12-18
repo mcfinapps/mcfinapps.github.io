@@ -293,6 +293,9 @@ function shopMaterial(base){
  const m=base.clone(),sheet=shopSheet()
  m.onBeforeCompile=s=>{
   base.onBeforeCompile(s)
+  // Windowed buildings never use pavement light history. Leave one unit
+  // available for the storefront atlas on devices with 16 fragment samplers.
+  s.fragmentShader='#define SHOP_FRONT\n'+s.fragmentShader
   s.uniforms.shelf={value:sheet}
   s.vertexShader='attribute vec4 pane; varying vec4 bay;\n'+s.vertexShader.replace('roofNormal=normal;', 'bay=pane;roofNormal=normal;')
   s.fragmentShader='varying vec4 bay; uniform sampler2D shelf;\n'+s.fragmentShader.replace('totalEmissiveRadiance+=mix(reflection',`

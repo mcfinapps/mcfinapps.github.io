@@ -41,6 +41,7 @@ const uniforms={cropTint:{value:new T.Vector3()},homeShare:{value:.125},broadFad
 const [regional,sea,outerMap,isles,relief]=await loadingMaps
 outerMap.colorSpace=T.SRGBColorSpace
 Object.assign(uniforms,{outerMap:{value:outerMap},isles:{value:isles},airColor:{value:scene.background}})
+uniforms.roadFocus={value:new T.Vector2()}
 const refreshRoads=groundLOD(regional.image,uniforms,renderer)
 uniforms.sea={value:sea};uniforms.satellite={value:true}
 $('reflections').onchange=()=>uniforms.roofSheen.value=+$('reflections').checked
@@ -112,14 +113,18 @@ mat.onBeforeCompile=s=>{
  shade.patch(s)
  Object.assign(s.uniforms,uniforms)
  const plough=`
- uniform vec2 roadMidCenter,roadNearCenter;
+ uniform vec2 roadMidCenter,roadNearCenter,roadFocus;
+ float roadWeight(vec2 p,float a,float b){
+  vec2 d=abs(p-roadFocus);
+  vec2 edge=abs(p-(b<250.?roadNearCenter:roadMidCenter));float r=b<250.?256.:704.;return (1.-smoothstep(a,b,max(d.x,d.y)))*(1.-smoothstep(r-36.,r,max(edge.x,edge.y)));
+ }
  uniform sampler2D roadMidSnow,roadNearSnow,previousWear;
  uniform vec2 previousCenter;
  uniform float poolBlend;
  vec3 wearAt(vec2 p){
-  vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/320.;
-  float fade=1.-smoothstep(.32,.49,max(abs(m.x),abs(m.y)));
-  return mix(texture2D(roadMidSnow,m+.5).rgb*fade,texture2D(roadNearSnow,n+.5).rgb,1.-smoothstep(.28,.49,max(abs(n.x),abs(n.y))));
+  vec2 m=(p-roadMidCenter)/1408.,n=(p-roadNearCenter)/512.;
+  float fade=roadWeight(p,320.,500.);
+  return mix(texture2D(roadMidSnow,m+.5).rgb*fade,texture2D(roadNearSnow,n+.5).rgb,roadWeight(p,112.,188.));
  }
  `
  const vary=plough+'varying float roomSeed; varying vec3 roofNormal; varying float visibilityAO; varying vec3 worldP; varying float surface; varying float slope;\n'
@@ -136,6 +141,8 @@ mat.onBeforeCompile=s=>{
  roofNormal=normal;visibilityAO=bakedAO.x; roomSeed=bakedAO.y; worldP=position;
  #ifdef USE_INSTANCING
   #ifdef USE_INSTANCING_COLOR
+   // Instance paint belongs to the body only.
+   if(kind==71.)vColor.rgb=color.rgb;
    // Forest palette red channel identifies spruce, pine and birch in linear RGB.
    if(kind==45.){
     roomSeed=instanceColor.r<.06?0.:.55+instanceColor.r;
@@ -158,13 +165,13 @@ mat.onBeforeCompile=s=>{
  uniform vec3 cropTint;
  float fieldWeight=0.;
  vec3 mappedLand(vec2 p,vec2 uv){
-  vec2 m=(p-roadMidCenter)/1024.,n=(p-roadNearCenter)/320.;
+  vec2 m=(p-roadMidCenter)/1408.,n=(p-roadNearCenter)/512.;
   vec4 farColor=texture2D(regional,uv);
   vec4 midColor=texture2D(roadMid,m+.5);
   vec4 closeColor=texture2D(roadNear,n+.5);
   float footprint=length(fwidth(p));
-  float a=(1.-smoothstep(.33,.49,max(abs(m.x),abs(m.y))))*(1.-smoothstep(1.7,4.,footprint));
-  float b=(1.-smoothstep(.28,.49,max(abs(n.x),abs(n.y))))*(1.-smoothstep(.62,1.55,footprint));
+  float a=(roadWeight(p,320.,500.))*(1.-smoothstep(2.2,5.,footprint));
+  float b=(roadWeight(p,112.,188.))*(1.-smoothstep(.85,2.1,footprint));
   vec4 land=mix(mix(farColor,midColor,a),closeColor,b);
   fieldWeight=smoothstep(.01,.38,1.-land.a);
   float grain=clamp(dot(land.rgb,vec3(.27,.63,.1))/.339,.56,1.30);
@@ -172,6 +179,19 @@ mat.onBeforeCompile=s=>{
  }
   uniform float freeze; uniform vec2 leafCycle; uniform bool satellite,routes; uniform vec3 glassSky; uniform float coverage,night,season,homeShare;
  float hash2(vec2 p){return fract(sin(dot(mod(p,1000.),vec2(12.9898,78.233)))*43758.5453);}
+ vec3 fallenLeaves(vec3 baseColor,vec2 pos,float litter,float plantMask,float skyAccess){
+ // Windrows collect in sheltered grass. Reuse the ground occlusion map.
+ if(litter>.01&&!routes&&plantMask>.02){
+  float px=length(fwidth(pos));
+  float shelter=smoothstep(.015,.26,1.-skyAccess);
+  float drift=frostNoise(pos*.36)+.35*frostNoise(pos*1.35);
+  float speck=(hash2(floor(pos*9.))-.5)*(1.-smoothstep(.045,.22,px));
+  float scatter=smoothstep(.53,1.04,drift+.56*speck+.36*shelter);
+  vec3 carpet=mix(vec3(.21,.081,.021),vec3(.57,.30,.047),clamp(.24+speck+.35*drift,0.,1.));
+  baseColor=mix(baseColor,carpet,litter*plantMask*scatter*(.24+.52*shelter)*(1.-smoothstep(.55,1.8,px)));
+ }
+ return baseColor;
+ }
  float seam(float f){float d=max(fwidth(f),.001);return (1.-smoothstep(.01,.04+d,abs(fract(f)-.5)))*(1.-smoothstep(.1,.8,d));}
  `+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
  vec2 pos=worldP.xy;
@@ -212,6 +232,18 @@ mat.onBeforeCompile=s=>{
   diffuseColor.rgb*=1.-.21*rib*min(1.,.07/du)*(1.-smoothstep(.22,.62,du))
     -(tiled?.12:0.)*row*min(1.,.11/dv)*(1.-smoothstep(.2,.6,dv));
  }
+ // Low-frequency weathering survives oblique views. Fine seams fade
+ // before they can alias, and the snow layer covers these pigments.
+ if(abs(surface-2.)<.1&&slope>.08){
+  vec2 q=pos+z*vec2(.17,-.23);
+  float exposed=frostNoise(q*.23)-.5;
+  float fine=1.-smoothstep(.2,1.4,length(fwidth(q)));
+  float finish=(frostNoise(q*1.35)-.5)*fine;
+  diffuseColor.rgb*=1.+.19*exposed+.095*finish;
+  if(slope>.9999)diffuseColor.rgb*=1.-.065*fine*max(seam(pos.x*.22),seam(pos.y*.34));
+ }
+ float skyAccess=readVisibility(worldP,visibilityAO,surface);
+ float litter=leafCycle.x*(1.-coverage);
  vec2 regionUV=(pos+vec2(4900.,2400.))/vec2(9000.,5200.);
  bool offshore=false;
  if(abs(surface-14.)<.1){
@@ -223,6 +255,7 @@ mat.onBeforeCompile=s=>{
   if(!satellite)land=mix(vec3(.29,.27,.25),vec3(.16,.27,.092),vegetation);
   diffuseColor.rgb=mix(land,vec3(.34,.18,.06),season*vegetation*.42*(1.-fieldWeight));
   diffuseColor.rgb*=1.-.24*vegetation*dayContrast;
+  diffuseColor.rgb=fallenLeaves(diffuseColor.rgb,pos,litter*(1.-fieldWeight),vegetation,skyAccess);
   float grainFade=1.-smoothstep(.12,.58,length(fwidth(pos)));
   diffuseColor.rgb*=(1.+grainFade*(hash2(floor(pos*6.))-.5)*.11);
   float coast=texture2D(isles,wideUV).r;
@@ -249,6 +282,9 @@ mat.onBeforeCompile=s=>{
   float rock=frostNoise(pos*.62)+.32*frostNoise(pos*1.72)-.66;
   mask=clamp(mask+rock*.17*edgeBand,0.,1.);
   diffuseColor.rgb*=1.-edgeBand*(.25+.17*rock);
+  // The canal has its own reflective polygon. Never paint a second
+  // strip of sea on the sloping terrain just outside it.
+  mask*=vColor.g;
   offshore=mask>.48;
   diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.034,.116,.14),vec3(.086,.192,.162),edgeBand*(.79+.27*rock)),smoothstep(.38,.6,mask));
   if(pos.x>1180.&&pos.x<2070.&&pos.y> -950.&&pos.y<158.){
@@ -277,6 +313,7 @@ mat.onBeforeCompile=s=>{
  vec2 p=mat2(.993,.12,-.12,.993)*pos*vec2(3.9,6.1);
  p.x+=.5*mod(floor(p.y+.5),2.);
  float grass=smoothstep(.02,.09,diffuseColor.g-diffuseColor.r);
+ diffuseColor.rgb=fallenLeaves(diffuseColor.rgb,pos,litter*(1.-fieldWeight),grass,skyAccess);
  float stonePattern=.89+.19*hash2(floor(p+.5))-.19*max(seam(p.x),seam(p.y));
  float asphalt=1.-smoothstep(.0,.018,abs(diffuseColor.r-diffuseColor.b));
  float gravel=smoothstep(.04,.11,diffuseColor.r-diffuseColor.b)*(1.-smoothstep(.085,.135,diffuseColor.r-diffuseColor.g));
@@ -291,15 +328,18 @@ mat.onBeforeCompile=s=>{
  if(!routes&&!offshore&&(abs(surface-4.)<.1||abs(surface-14.)<.1)){
   float turf=smoothstep(.008,.058,diffuseColor.g-diffuseColor.r);
   float yard=frostNoise(pos*.084)-.5;
+  float patchTone=frostNoise(pos*vec2(.026,.039))-.5;
+  diffuseColor.rgb*=1.+(.085+.12*turf)*patchTone;
+  diffuseColor.rb+=vec2(.023,.011)*turf*patchTone;
   float tuft=(frostNoise(pos*.64)-.5)*(1.-smoothstep(.4,1.8,length(fwidth(pos))));
   diffuseColor.rgb*=1.+(.085+.23*turf)*yard+(.075+.19*turf)*tuft;
   diffuseColor.rb+=vec2(.037,.013)*turf*max(0.,yard+.37*tuft);
  }
  // One mask at camera scale. Red asphalt, green stone, blue paint, yellow grates.
  if((abs(surface-4.)<.1||abs(surface-14.)<.1||abs(surface-44.)<.1)&&!offshore&&!routes){
-  vec2 nearUV=(pos-roadNearCenter)/320.;
+  vec2 nearUV=(pos-roadNearCenter)/512.;
   float pixel=length(fwidth(pos));
-  float local=(1.-smoothstep(.28,.49,max(abs(nearUV.x),abs(nearUV.y))))*(1.-smoothstep(.62,1.55,pixel));
+  float local=(roadWeight(pos,112.,188.))*(1.-smoothstep(.85,2.1,pixel));
   if(local>.001){
    vec3 masks=texture2D(roadMaterial,nearUV+.5).rgb;
    float valid=max(masks.r,max(masks.g,masks.b));
@@ -366,14 +406,18 @@ mat.onBeforeCompile=s=>{
   // Stand canopy recedes to a muted understory when the birches shed.
   #ifndef USE_INSTANCING
    float broad=smoothstep(.55,.65,diffuseColor.r/max(.001,diffuseColor.g));
-   vec3 tint=mix(vec3(.94,.15,.014),vec3(.97,.64,.042),frostNoise(pos*.055));
-   diffuseColor.rgb=mix(diffuseColor.rgb,tint,broad*leafCycle.x);
+   vec3 tint=mix(vec3(.21,.116,.032),vec3(.48,.27,.055),frostNoise(pos*.055));
+   diffuseColor.rgb=mix(diffuseColor.rgb,tint*(.85+.46*branches+.32*leaves+.4*lobes),broad*leafCycle.x*.81);
    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.082,.097,.083),broad*leafCycle.y);
   #endif
  }
  if(abs(surface-11.)<.1){
   float u=dot(pos,vec2(-roofNormal.y,roofNormal.x))*.8;
   diffuseColor.rgb*=.91+.18*hash2(vec2(floor(u+.5),2.))+.16*seam(u)+.04*noise;
+ }
+ if((abs(surface-4.)<.1||abs(surface-14.)<.1)&&vColor.g<1.){
+  vec3 edging=mix(vec3(.132,.126,.112),vec3(.18,.191,.11),frostNoise(pos*.42));
+  diffuseColor.rgb=mix(edging,diffuseColor.rgb,max(vColor.g,coverage));
  }
  vec3 reflectedWater=vec3(0.);
  if((offshore||abs(surface-7.)<.1)&&freeze<1.){
@@ -383,14 +427,18 @@ mat.onBeforeCompile=s=>{
   float pixel=length(fwidth(p));
   float wave=frostNoise(p*.36+vec2(.15,-.11)*secondsWave);
   float broken=frostNoise(p*.89-vec2(.12,.06)*secondsWave);
+  // Filter each octave before it can alias the reflection normal.
+  wave=mix(wave,.5,smoothstep(.55,2.1,pixel));
+  broken=mix(broken,.5,smoothstep(.16,.91,pixel));
+  float resolved=1.-smoothstep(.42,2.4,pixel);
   float a=dot(p,vec2(.92,.47))+4.1*wave+1.9*broken+secondsWave;
   float b=dot(p,vec2(-.61,1.53))+2.3*wave-3.7*broken-secondsWave*1.17;
   float chop=(sin(a*4.3+b)+sin(b*5.2-a))*(1.-smoothstep(.06,.68,pixel));
-  vec3 n=normalize(vec3(fetchScale*vec2(.056*cos(a)+.045*chop,.094*cos(b)+.03*chop),1.));
+  vec3 n=normalize(vec3(fetchScale*resolved*vec2(.056*cos(a)+.045*chop,.094*cos(b)+.03*chop),1.));
   // Separate world-anchored wave fields. Blend slopes, never stretch UVs
   // with camera distance. Both shoreline meshes sample the same near field.
   vec3 sight=cameraPosition-worldP;
-  float nearby=1.-smoothstep(80.,390.,length(sight));
+  float nearby=(1.-smoothstep(80.,390.,length(sight)))*(1.-smoothstep(.85,3.8,pixel));
   if(nearby>0.){
    float seaState=1.-smoothstep(-1930.,-1730.,pos.x);
    float t=seconds*.37;
@@ -398,7 +446,7 @@ mat.onBeforeCompile=s=>{
    float eddy=frostNoise(pos*.29+vec2(-.055,.087)*t);
    float longWave=dot(pos,vec2(.39,.21))+3.7*swell+1.25*eddy+t;
    float crossWave=dot(pos,vec2(-.24,.79))+2.6*eddy-2.2*swell-t*.84;
-   float ripple=sin(longWave*2.7+crossWave+eddy)*(.18+.55*swell);
+   float ripple=sin(longWave*2.7+crossWave+eddy)*(.18+.55*swell)*(1.-smoothstep(.34,1.3,pixel));
    vec2 slopeNear=vec2(.021*cos(longWave)+.006*ripple,
                        .029*cos(crossWave)+.011*cos(longWave+.7*crossWave));
    slopeNear*=1.+.64*seaState;
@@ -420,7 +468,7 @@ mat.onBeforeCompile=s=>{
   float grazing=pow(1.-clamp(dot(n,eye),0.,1.),4.);
   float sunGlint=pow(max(0.,dot(ray,sunRay)),180.)+.23*pow(max(0.,dot(ray,sunRay)),31.);
   diffuseColor.rgb*=.72+.18*wave+.14*broken+.032*chop;
-  reflectedWater=glassSky*(.08+.54*grazing)*mix(.87+.13*cos(b),.94+1.55*n.y,nearby)
+  reflectedWater=glassSky*(.08+.54*grazing)*mix(.87+.13*resolved*cos(b),.94+1.55*n.y,nearby)
     +vec3(1.,.79,.52)*sunGlint*sunPower*.58;
   if(coastLight.x>0.){
    // A broad reflected sky band falls away into darker water beneath the camera.
@@ -461,17 +509,45 @@ mat.onBeforeCompile=s=>{
   if(abs(surface-45.)<.1&&roomSeed>.5)broadleaf=true;
  #endif
  if(broadleaf){
-  float variety=fract(diffuseColor.g*14.35);
-  #ifdef USE_INSTANCING
-   variety=fract(roomSeed*17.);
-  #endif
-  vec3 fall=variety<.33?vec3(.83,.045,.013):variety<.69?vec3(1.,.28,.012):vec3(.99,.69,.038);
-  diffuseColor.rgb=mix(diffuseColor.rgb,fall,leafCycle.x);
+  if(leafCycle.x>.001){
+   // Continuous world coordinates keep one crown from splitting into colour bands.
+   vec2 twig=pos+z*vec2(.31,-.23);
+   float grouping=frostNoise(pos*.048);
+   float spray=frostNoise(twig*.57);
+   float variety=.62*grouping+.38*frostNoise(pos*.155);
+   #ifdef USE_INSTANCING
+    variety=mix(variety,fract(roomSeed*17.),.48);
+   #endif
+   float ripen=smoothstep(.03,.94,leafCycle.x+.36*(variety-.57)+.27*(spray-.5));
+   vec3 tint=mix(vec3(.16,.18,.039),vec3(.62,.35,.048),smoothstep(.2,.52,variety));
+   tint=mix(tint,vec3(.47,.135,.029),smoothstep(.51,.81,variety));
+   float grain=(frostNoise(twig*3.)-.5)*(1.-smoothstep(.07,.45,length(fwidth(pos))));
+   tint*=.72+.44*spray+.32*grain+.13*roofNormal.z;
+   diffuseColor.rgb=mix(diffuseColor.rgb,tint,.95*ripen);
+  }
   if(leafCycle.y>.001 && (leafCycle.y>=1.||frostNoise(pos*3.1+z*.91)<leafCycle.y))discard;
  }
  if(dayContrast>0. && (abs(surface-8.)<.1||abs(surface-45.)<.1)){
   vec2 crown=pos+z*.37;
   float mottling=frostNoise(crown*.86)-.5;
+  #ifndef USE_INSTANCING
+   if(abs(surface-45.)<.1){
+    // Offset two crown layers in world metres. Taper the relief with
+    // pixel footprint so the aerial pattern dissolves into the horizon.
+    vec2 p=mat2(.177,.083,-.083,.177)*(pos+z*vec2(.17,.08));
+    float detail=1.-smoothstep(.11,.47,length(fwidth(p)));
+    if(detail>0.){
+     vec2 b=p+.49;
+     vec2 jitter=vec2(mottling,-mottling)*.36;vec2 q=fract(p)-.5+jitter;
+     vec2 w=fract(b)-.5-jitter.yx;
+     vec2 grad=dot(q,q)<dot(w,w)?q:w;
+     float tip=1.-smoothstep(.01,.27,dot(grad,grad)-.064*mottling);
+     float sunlit=dot(grad,mat2(.905,.425,-.425,.905)*sunRay.xy);
+     float relief=.34+.92*tip+.45*sunlit*min(1.,sunPower);
+     diffuseColor.rgb*=mix(vec3(1.),vec3(1.09,1.05,.94)*relief,detail);
+    }
+   }
+  #endif
   diffuseColor.rgb*=mix(vec3(1.),vec3(.69,.78,.72)*(1.+.55*mottling),dayContrast);
  }
  if(surface>=20.&&surface<=26.){
@@ -524,7 +600,7 @@ mat.onBeforeCompile=s=>{
  `).replace('#include <aomap_fragment>',`#include <aomap_fragment>
  // On large flat caps a dark parapet sample spans the entire triangle.
  // Snow fills these creases. Keep directional shadows from taller wings.
- float skyAccess=readVisibility(worldP,visibilityAO,surface);
+
  if(abs(surface-2.)<.1)skyAccess=mix(skyAccess,1.,.90*mask*smoothstep(.97,.999,slope));
  reflectedLight.indirectDiffuse*=skyAccess;
  // Warm vertical faces only where the shadowed direct sun reaches them.
@@ -548,13 +624,32 @@ mat.onBeforeCompile=s=>{
  `).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
  if(night>.001 && (abs(surface-4.)<.1||abs(surface-14.)<.1||(surface>40.5&&surface<44.5))){
   float poolLight=wearAt(worldP.xy).b;
+  #ifndef SHOP_FRONT
   if(poolBlend<1.){
-   vec2 oldUV=(worldP.xy-previousCenter)/1024.;
+   vec2 oldUV=(worldP.xy-previousCenter)/1408.;
    float oldLight=texture2D(previousWear,oldUV+.5).b*(1.-smoothstep(.32,.49,max(abs(oldUV.x),abs(oldUV.y))));
    poolLight=mix(oldLight,poolLight,smoothstep(0.,1.,poolBlend));
   }
+  #endif
   poolLight*=1.-smoothstep(115.,435.,distance(cameraPosition,worldP.xyz));
   totalEmissiveRadiance+=mix(vec3(1.,.52,.17),vec3(1.1,.29,.035),sodiumAt(worldP.xy))*poolLight*night*(.71+.34*coverage);
+ }
+ if(night>.001){
+  if(abs(surface-76.)<.1)totalEmissiveRadiance+=.7*night*vec3(2.4,2.55,2.7);
+  if(abs(surface-14.)<.1||abs(surface-4.)<.1)
+   totalEmissiveRadiance+=night*(1.-vColor.r)*(.016+.72*diffuseColor.rgb)*vec3(.92,.98,1.);
+  // Warm scalloped facade washes on civic, university and retail frontages.
+  if(surface<.1&&slope<.3){
+   float civic=max(1.-smoothstep(27.,48.,length(pos-vec2(-379.,67.))),
+                   1.-smoothstep(33.,55.,length(pos-vec2(-518.,-210.))));
+   civic=max(civic,1.-smoothstep(39.,63.,length(pos-vec2(-906.,304.))));
+   float retail=max(1.-smoothstep(64.,95.,length(pos-vec2(234.,520.))),
+                    1.-smoothstep(55.,84.,length(pos-vec2(-283.,502.))));
+   if(civic+retail>0.){
+    float pool=.38+.62*pow(.5+.5*cos(dot(pos,vec2(-roofNormal.y,roofNormal.x))*.68),2.);
+    totalEmissiveRadiance+=night*pool*(.025+diffuseColor.rgb)*(.48*civic*vec3(1.,.68,.37)+.33*retail*vec3(.8,.88,1.));
+   }
+  }
  }
  totalEmissiveRadiance+=reflectedWater;
  float code=floor(roomSeed*65535.+.5);
@@ -591,9 +686,107 @@ mat.onBeforeCompile=s=>{
 }
 const winterPack=winterLayer(scene,uniforms.coverage,shade.patch)
 const buildings=[],regionalTiles=[]
+const terrainBounds=[],groundFrustum=new T.Frustum(),groundMatrix=new T.Matrix4()
+// Collapse alternate horizontal edges only inside complete grid fans.
+// This preserves winding and all border samples, including inset seams.
+function distantGround(g,counts){
+ const {position:p,bakedAO:ao}=g.attributes,src=g.index.array
+ const start=g.drawRange.start,end=Math.min(src.length,start+g.drawRange.count)
+ for(let i=start;i<end;i++)counts[src[i]]++
+ const dst=new src.constructor(end-start)
+ let n=0
+ function vertex(k){
+  if(!(k&1)||counts[k]!==6||k+1>=p.count)return k
+  const i=3*k,v=p.array,step=v[i+3]-v[i]
+  if((step!==4&&step!==2)||v[i]-v[i-3]!==step||
+     v[i+1]!==v[i-2]||v[i+1]!==v[i+4]||ao.getX(k)<.999||g.attributes.color.getX(k)<1||g.attributes.color.getY(k)<1)return k
+  if(Math.abs(v[i+2]*2-v[i-1]-v[i+5])>.28)return k
+  return k-1
+ }
+ for(let i=start;i<end;i+=3){
+  const a=vertex(src[i]),b=vertex(src[i+1]),c=vertex(src[i+2])
+  if(a===b||b===c||a===c)continue
+  dst[n++]=a;dst[n++]=b;dst[n++]=c
+ }
+ for(let i=start;i<end;i++)counts[src[i]]=0
+ if(n>.94*(end-start))return
+ const far=new T.BufferGeometry()
+ for(const [name,a] of Object.entries(g.attributes))far.setAttribute(name,a)
+ far.setIndex(new T.BufferAttribute(dst.slice(0,n),1))
+ far.boundingBox=g.boundingBox;far.boundingSphere=g.boundingSphere
+ return far
+}
+
+
+const terrainQueue=[]
+let fanCounts=new Uint8Array(0)
+function prepareTerrain(){
+ const stop=performance.now()+1.5
+ while(terrainQueue.length){
+  const m=terrainQueue.pop(),g=m.geometry
+  if(fanCounts.length<g.attributes.position.count)fanCounts=new Uint8Array(g.attributes.position.count)
+  const far=distantGround(g,fanCounts)
+  if(far){m.fullGround=g;m.farGround=far}
+  if(performance.now()>stop)break
+ }
+ if(terrainQueue.length)setTimeout(prepareTerrain,16)
+ else fanCounts=null
+}
+function trackGround(m){
+ const g=m.geometry
+ if(!g.boundingBox){g.computeBoundingBox();g.boundingBox.expandByScalar(1)}
+ m.renderOrder=1
+ terrainBounds.push(m)
+ if(g.index&&(g.attributes.kind.getX(0)===4||g.parameters?.widthSegments===150))terrainQueue.push(m)
+}
+function cullGround(){
+ camera.updateMatrixWorld()
+ groundFrustum.setFromProjectionMatrix(groundMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+ for(const m of terrainBounds){
+  if(m.userData.regional&&!m.visible)continue
+  m.visible=groundFrustum.intersectsBox(m.geometry.boundingBox)
+  if(m.visible&&m.farGround){
+   const cutoff=m.geometry===m.fullGround?1050:905
+   m.geometry=m.geometry.boundingBox.distanceToPoint(camera.position)>cutoff?m.farGround:m.fullGround
+  }
+ }
+}
 const interiors=shopMaterial(mat)
 let pondJet
 const marinaSeasons=[]
+// Static batches share vertex buffers. Each view of the index has its own
+// bounds so the main camera and shadow camera can cull independently.
+function spatialParts(g,step){
+ const p=g.attributes.position.array,src=g.index?.array,n=src?.length??p.length/3
+ const groups=new Map(),index=new Uint32Array(n)
+ for(let i=0;i<n;i+=3){
+  const k=3*(src?src[i]:i)
+  const id=Math.floor(p[k]/step)*65536+Math.floor(p[k+1]/step)
+  let a=groups.get(id)
+  if(!a){a=[];groups.set(id,a)}
+  a.push(i)
+ }
+ const parts=[]
+ let cursor=0
+ const v=new T.Vector3()
+ for(const a of groups.values()){
+  const start=cursor,box=new T.Box3()
+  for(const i of a)for(let k=i;k<i+3;k++){
+   const j=src?src[k]:k
+   index[cursor++]=j
+   box.expandByPoint(v.fromArray(p,3*j))
+  }
+  const part=new T.BufferGeometry()
+  for(const [name,attr] of Object.entries(g.attributes))part.setAttribute(name,attr)
+  part.setDrawRange(start,cursor-start)
+  part.boundingBox=box.expandByScalar(1)
+  part.boundingSphere=box.getBoundingSphere(new T.Sphere())
+  parts.push(part)
+ }
+ const shared=new T.BufferAttribute(index,1)
+ for(const part of parts)part.setIndex(shared)
+ return parts
+}
 function addObject(geometry,data){
  if(data.boatEnds){
   const ends=data.boatEnds,total=ends.length-1
@@ -663,8 +856,18 @@ function addObject(geometry,data){
   const heights=data.outline.map(([x,y])=>elevation(x,y)).sort((a,b)=>a-b)
   material=monumentMaterial(material,data.id===128190370,heights[Math.floor(heights.length/2)])
  }else if(data.id||data.openings)occupiedRooms(geometry,data.openings)
+ if(data.label==='Trees'||data.label==='Ground'&&geometry.attributes.position.count>100000){
+  for(const part of spatialParts(geometry,data.label==='Trees'?300:240)){
+   const tile=new T.Mesh(part,material)
+   tile.receiveShadow=true;tile.castShadow=data.label==='Trees'
+   tile.name=data.label;tile.userData=data;scene.add(tile)
+   if(data.label==='Ground')trackGround(tile)
+  }
+  return
+ }
  const mesh=new T.Mesh(geometry,material)
  mesh.name=data.label;mesh.userData=data
+ if(data.label==='Ground')trackGround(mesh)
  if(data.pondJet)pondJet=mesh
  mesh.receiveShadow=true;mesh.castShadow=data.label!=='Ground'
  if(data.id||data.landmark)buildings.push(mesh)
@@ -696,6 +899,55 @@ for(const step of worldSteps(addObject)){
  if(performance.now()-slice>24){await yieldInput();slice=performance.now()}
 }
 await yieldInput()
+// Downtown meshes already use world coordinates. Keep individual raycast
+// targets, sharing their vertex storage with small spatial render batches.
+function* batchDowntown(){
+ const cells=new Map()
+ for(const mesh of buildings){
+  const g=mesh.geometry,m=mesh.material,d=mesh.userData
+  if(!d.id||d.regional||d.landmark||d.boatEnds||mesh.parent!==scene||
+     (m!==mat&&m!==interiors)||!g.index||g.drawRange.count!==Infinity)continue
+  g.computeBoundingSphere()
+  const {x,y}=g.boundingSphere.center
+  const key=[m.id,Math.floor(x/42),Math.floor(y/42),...Object.keys(g.attributes)].join(':')
+  if(!cells.has(key))cells.set(key,[])
+  cells.get(key).push(mesh)
+ }
+ for(const group of cells.values()){
+  if(group.length<2)continue
+  const first=group[0],merged=new T.BufferGeometry()
+  const n=group.reduce((sum,o)=>sum+o.geometry.attributes.position.count,0)
+  const Index=n<65535?Uint16Array:Uint32Array
+  const indices=new Index(group.reduce((sum,o)=>sum+o.geometry.index.count,0))
+  let vertex=0,offset=0
+  for(const {geometry:g} of group){
+   for(const i of g.index.array)indices[offset++]=vertex+i
+   vertex+=g.attributes.position.count
+  }
+  merged.setIndex(new T.BufferAttribute(indices,1))
+  for(const [name,attr] of Object.entries(first.geometry.attributes)){
+   const values=new attr.array.constructor(n*attr.itemSize)
+   let cursor=0
+   for(const {geometry:g} of group){
+    const a=g.attributes[name],end=cursor+a.array.length
+    values.set(a.array,cursor)
+    a.array=values.subarray(cursor,end)
+    cursor=end
+   }
+   merged.setAttribute(name,new T.BufferAttribute(values,attr.itemSize,attr.normalized))
+  }
+  const tile=new T.Mesh(merged,first.material)
+  tile.castShadow=tile.receiveShadow=true
+  tile.name='Old Rauma block'
+  scene.remove(...group)
+  scene.add(tile)
+  yield
+ }
+}
+for(const step of batchDowntown()){
+ if(performance.now()-slice>10){await yieldInput();slice=performance.now()}
+}
+
 // One shared hand mesh, including the small pale dial on the old station.
 const stationFrame=frame(-1027.3,411.45,16.45)
 const stationDatum=elevation(-1027.3,411.45)
@@ -741,13 +993,64 @@ outerBuildings(addObject,fringeHouses)
 buildRegion(addObject)
 await yieldInput()
 buildBridges(addObject)
-districtDetails(addObject)
+// Four camera-facing shafts in one draw. Depth-tested against stands and trees.
+const shafts=new T.BufferGeometry(),shaftStart=[],shaftEnd=[],shaftUV=[]
+const parkedRows=[]
+districtDetails(addObject,(a,b)=>{
+ for(const [side,t] of [[-1,0],[1,0],[1,1],[-1,0],[1,1],[-1,1]]){
+  shaftStart.push(...a);shaftEnd.push(...b);shaftUV.push(side,t)
+ }
+},parkedRows)
+shafts.setAttribute('position',new T.Float32BufferAttribute(shaftStart,3))
+shafts.setAttribute('aim',new T.Float32BufferAttribute(shaftEnd,3))
+shafts.setAttribute('uv',new T.Float32BufferAttribute(shaftUV,2))
+shafts.computeBoundingSphere()
+shafts.boundingSphere.radius+=18
+const fieldBeams=new T.Mesh(shafts,new T.ShaderMaterial({
+ uniforms:{night:uniforms.night},transparent:true,depthWrite:false,side:T.DoubleSide,
+ blending:T.AdditiveBlending,forceSinglePass:true,
+ vertexShader:`
+  attribute vec3 aim;
+  varying vec2 beamUV;
+  varying float fade;
+  void main(){
+   vec3 axis=normalize(aim-position),eye=cameraPosition-position;
+   vec3 side=cross(axis,normalize(eye));
+   float width=length(side);
+   vec3 p=mix(position,aim,uv.y)+side/max(.001,width)*uv.x*mix(2.6,15.,uv.y);
+   beamUV=uv;
+   fade=smoothstep(.04,.44,width)*(1.-smoothstep(170.,420.,length(eye)));
+   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+  }`,
+ fragmentShader:`
+  uniform float night;
+  varying vec2 beamUV;
+  varying float fade;
+  void main(){
+   float density=(1.-smoothstep(.0,1.,abs(beamUV.x)))*(1.-smoothstep(.05,1.,beamUV.y));
+   gl_FragColor=vec4(.83,.91,1.,.092*night*fade*density);
+  }`
+}))
+scene.add(fieldBeams)
 shopSigns.push(districtSigns(scene))
-roadsideLights(mesh=>scene.add(mesh))
+roadsideLights(mesh=>{
+ const cells=new Map(),m=new T.Matrix4()
+ for(let i=0;i<mesh.count;i++){
+  mesh.getMatrixAt(i,m)
+  const key=Math.floor(m.elements[12]/1200)*100+Math.floor(m.elements[13]/1200)
+  if(!cells.has(key))cells.set(key,[])
+  cells.get(key).push(i)
+ }
+ for(const ids of cells.values()){
+  const tile=new T.InstancedMesh(mesh.geometry,mesh.material,ids.length)
+  ids.forEach((id,i)=>{mesh.getMatrixAt(id,m);tile.setMatrixAt(i,m)})
+  tile.name=mesh.name;scene.add(tile)
+ }
+})
 const lanterns=lanternBatch(scene,uniforms.night)
 let refreshFringe=()=>{}
 let refreshForest=()=>{}
-const updateTiles=makeStreamer(scene,mat,addObject,regionalTiles,renderer,uniforms)
+const updateTiles=makeStreamer(scene,mat,addObject,regionalTiles,renderer,uniforms,parkedRows)
 function loadSurroundings(){
  packed('forest').then(stands=>{
   refreshFringe=fringeForest(scene,mat,stands)
@@ -768,21 +1071,32 @@ function loadSurroundings(){
   broadReady=performance.now();distantAO.image={data:broad,width:dw,height:dh};distantAO.needsUpdate=true
  }).catch(console.warn)
 }
-const particles=new T.BufferGeometry(),drops=new Float32Array(14000*3)
+const rainCount=14000,snowCount=rainCount*1.5
+const particles=new T.BufferGeometry(),drops=new Float32Array(snowCount*3)
 for(let i=0;i<drops.length;i++)drops[i]=Math.random()*160-80
 particles.setAttribute('position',new T.BufferAttribute(drops,3))
 const flakes=new T.Points(particles,new T.PointsMaterial({color:0xffffff,size:.17,transparent:true,opacity:.83,depthWrite:false}))
-const driftTime={value:new T.Vector3()}
+const driftTime={value:new T.Vector3()},snowfall={value:0}
 flakes.material.onBeforeCompile=s=>{
  // World-space lattice. Recycle a flake only beyond its visible radius.
  s.uniforms.driftTime=driftTime
- s.vertexShader='uniform vec3 driftTime; varying float edgeFade;\n'+s.vertexShader.replace('#include <begin_vertex>',`
+ s.uniforms.snowfall=snowfall
+ s.vertexShader='uniform vec3 driftTime; uniform float snowfall; varying float edgeFade;\n'+s.vertexShader.replace('#include <begin_vertex>',`
   float seed=fract(position.x*.731+position.y*1.213);
   vec3 drift=vec3(.31*driftTime.x+.24*sin(seed*19.+driftTime.x),.13*driftTime.x,
                   -driftTime.y-driftTime.z*seed);
   vec3 relative=mod(position+drift-cameraPosition+80.,160.)-80.;
   edgeFade=(1.-smoothstep(54.,79.,length(relative)))*smoothstep(.5,2.4,length(relative));
   vec3 transformed=cameraPosition+relative;`)
+ // Retain perspective attenuation and vary diameter by particle, never by frame.
+ s.vertexShader=s.vertexShader.replace('#include <logdepthbuf_vertex>',`
+  if(snowfall>0.5){
+   float nearFlake=1.-smoothstep(3.,32.,length(relative));
+   float diameter=gl_PointSize*(1.08+.36*seed)*(1.+.22*nearFlake);
+   gl_PointSize=min(diameter,scale*.066);
+   edgeFade*=.76+.24*nearFlake;
+  }
+  #include <logdepthbuf_vertex>`)
  s.fragmentShader='varying float edgeFade;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
  diffuseColor.a*=edgeFade*(1.-smoothstep(.12,.5,length(gl_PointCoord-.5)));`)
 }
@@ -851,7 +1165,64 @@ function moveCamera(dt){
  distance=clamp(s.distance*(1+s.push*sin(.056*t)),3,6750)
 }
 // Coordinates stay in the normal orbit controller, including mid-flight handoff.
-const demo=$('demo')
+const demo=$('demo'),acro=$('acro'),drone=new RaumaFlight.Pilot()
+let guiding=false,tiltAssist=0
+const stick={pitch:0,roll:0,yaw:0,throttle:0}
+const body=drone.body,droneLook=new T.Vector3()
+function leaveAcro(){
+ if(!acro.checked&&$('sticks').hidden)return
+ acro.checked=false;$('sticks').hidden=true
+ keys.clear()
+ camera.getWorldDirection(droneLook)
+ yaw=Math.atan2(-droneLook.x,droneLook.y)
+ pitch=-Math.asin(clamp(droneLook.z,-1,1))
+ distance=30
+ target.copy(camera.position).addScaledVector(droneLook,distance)
+}
+acro.onchange=()=>{
+ if(!acro.checked)return leaveAcro()
+ endDemo();shot=null;orbit.checked=false;guiding=false
+ keys.clear();acro.blur();$('sticks').hidden=false
+ tiltAssist=0;drone.reset(camera.position,yaw)
+}
+function pilotFrame(dt){
+ const axis=(a,b)=>Number(keys.has(a))-Number(keys.has(b))
+ stick.pitch=axis('w','s')*.44;stick.roll=axis('d','a')*.53
+ stick.yaw=axis('arrowright','arrowleft')*.58
+ stick.throttle=drone.throttle=clamp(drone.throttle+dt*.65*axis('arrowup','arrowdown'),0,1)
+ body.advance(dt,stick)
+ const p=body.p
+ if(reach(p.x,p.y)>1){travel(p,0,0);body.v.x=body.v.y=0}
+ const floor=surfaceElevation(p.x,p.y)
+ if(p.z<floor+1.25){p.z=floor+1.25;body.v.z=Math.max(0,body.v.z)}
+ if(p.z>floor+540){p.z=floor+540;body.v.z=Math.min(0,body.v.z)}
+ body.sample(camera.position)
+ camera.quaternion.copy(body.q)
+ const rate=body.vehicle.rate,omega=rate.length()
+ if(omega>1e-8)camera.quaternion.multiply(body.vehicle.turn.setFromAxisAngle(droneLook.copy(rate).normalize(),omega*body.debt))
+ // Let the lens follow a sustained forward lean. Ease compensation
+ // away on inversion, retaining the pilot's full roll and yaw.
+ droneLook.set(0,1,0).applyQuaternion(camera.quaternion)
+ const lean=Math.asin(clamp(-droneLook.z,0,1))
+ const assist=.83*lean*T.MathUtils.smoothstep(body.vehicle.up.z,.03,.35)
+ tiltAssist+=(assist-tiltAssist)*(1-Math.exp(-dt/.22))
+ camera.rotateX(pi/2+tiltAssist)
+ camera.getWorldDirection(droneLook)
+ distance=42
+ target.copy(camera.position).addScaledVector(droneLook,distance)
+ $('flightSpeed').value=Math.round(body.v.length()*3.6)+' km/h · '+Math.round(stick.throttle*100)+'% thrust'
+}
+window.addEventListener('keydown',e=>{
+ if(!acro.checked)return
+ if(e.key==='Escape')leaveAcro()
+ else if(/INPUT|SELECT/.test(e.target.tagName))return
+ else if(e.code==='Space'){
+  e.preventDefault()
+  if(!e.repeat){tiltAssist=0;keys.clear();camera.getWorldDirection(droneLook);drone.reset(camera.position,Math.atan2(-droneLook.x,droneLook.y))}
+ }else if(e.key.startsWith('Arrow'))e.preventDefault()
+},true)
+canvas.addEventListener('pointerdown',leaveAcro,true)
+canvas.addEventListener('wheel',leaveAcro,{capture:true,passive:true})
 const stops=Object.keys(presets)
 const openingStops=['Town hall','Café Sali','Church','Canal','Kirsti','Marela','Kitukränn','Pinnala','Kalatori','Ruins','Tammela','Naulamäki','Pappilankatu','Courtyards','Kauppakatu','Kuninkaankatu east','Vesitorni','Kivikylän Areena']
 const visited=['Tori']
@@ -1064,16 +1435,18 @@ function streetRun(s,id){
   const flip=sec-(entryRoll?1.54:.42*runTime)
   // Zero angular velocity and acceleration at both ends. Stretch the
   // move so the softer shoulders do not increase peak rotation speed.
-  const rollTime=entryRoll?2.75:1.35
+  const rollTime=entryRoll?1.58:1.16
   const rollPhase=T.MathUtils.smootherstep(flip,0,rollTime)
   const clear=entryRoll||barrel?smooth(Math.abs(flip-rollTime/2),rollTime/2,rollTime/2+.92):1
   const calm=s.central?.28*smooth(sec,2.7,5.5):1
-  const [offset,bankCorrection]=gust(sec,drift*clear*calm)
+  const [offset,bankCorrection]=gust(sec,.27*drift*clear*calm)
   const lateral=offset+.095*calm*drift*sin(sec*.415)
   let x=start+dir*q+lateral*cos(a),y=lane(q)+lateral*sin(a)
   // Carry the approach tangent through the first metres before following bends.
   if(s.central&&q<24)y+=(lane(0)+q*entrySlope-lane(q))*(1-smooth(q,0,24))
-  const heave=barrel?.5*T.MathUtils.smootherstep(flip,-.44,0)-rollPhase+.5*T.MathUtils.smootherstep(flip,rollTime,rollTime+.75):0
+  s.flipAngle=(barrel||entryRoll)&&rollPhase>0&&rollPhase<1?bank*2*pi*rollPhase:0
+  // Brief punch before cutting collective through inverted roll.
+  const heave=barrel?1.55*(smooth(flip,-.66,.50)-smooth(flip,1.08,2.1)):0
   const roadZ=grade?T.MathUtils.lerp(grade(q),ground,smooth(q,span-20,span)):surfaceElevation(x,y)
   let z=roadZ+low+(dropStart-low)*dive+12*Math.max(0,(q-span+35)/35)**2+drift*(.25*calm*sin(sec*.56)+heave)
   if(s.central&&q<diveLength){
@@ -1094,7 +1467,10 @@ function streetRun(s,id){
    z=ground+low+12+altitude(elapsed)
    // Round off angular velocity before the level outbound tangent.
    const v=clamp((u-.88)/.12,0,1)
-   pitch=-theta-angle*.12*v*v*(1-v)+.095*smooth(u,.75,1)
+   // Lead the climb with the lens, then ease back onto the real
+   // trajectory at the crest. Preserve the nadir turn and exit tangent.
+   const lead=2.45*T.MathUtils.smootherstep(elapsed,0,2.1)*(1-smooth(elapsed,1.3,apex+.9))
+   pitch=-theta-angle*(phase(elapsed+lead)-u)-angle*.12*v*v*(1-v)+.095*smooth(u,.75,1)
    if(elapsed===loopTime)pitch+=2*pi
   }
   distance=r
@@ -1104,28 +1480,33 @@ function streetRun(s,id){
 // Resample long mapped corridors once. The eye cuts small bends while yaw
 // follows a longer chord, leaving short offsets as lateral movement.
 let corridors
+// Smoothed centre lines tested at 2 m intervals against mapped footprints.
+// Omit bends that cut inside the 2.4 m margin after smoothing.
+const tightBends=new Set(["-215.6,-32.7","301.1,-1.5","-36.8,-94.1","-1003.9,735.5","-629.6,2140","-811.7,2191.3","881.2,1730.8","3169.6,338.2"])
+const recentRuns=[]
 function corridorRun(s,from,to,rail,low=false,divert=false){
  if(typeof regionalLines==='undefined')return false
  if(!corridors){
   corridors=[]
   for(const [tags,line] of regionalLines){
-   if(tags!=='rail'&&!['primary','trunk','secondary','tertiary'].includes(tags.highway))continue
+   const local=['residential','unclassified','living_street'].includes(tags.highway)
+   if(tags.tunnel||(!local&&tags!=='rail'&&!['primary','trunk','secondary','tertiary'].includes(tags.highway)))continue
    let points=[],meters=0
    for(const [x,y] of line){
     if(reach(x,y)>.88){points=[];meters=0;continue}
     const p=points.at(-1)
     if(p)meters+=hypot(x-p[0],y-p[1])
     points.push([x,y])
-    if(meters>=315){
-     if(hypot(x-points[0][0],y-points[0][1])>.88*meters)
-      corridors.push({rail:tags==='rail',points})
+    if(meters>=(local?176:315)){
+     if((!local||!tightBends.has(points[0].join(',')))&&hypot(x-points[0][0],y-points[0][1])>(local?.975:.88)*meters)
+      corridors.push({rail:tags==='rail',local,points})
      points=[[x,y]];meters=0
     }
    }
   }
  }
  const options=[]
- for(const c of corridors)if(c.rail===rail)for(const rev of [false,true]){
+ for(const c of corridors)if(c.rail===rail&&(!c.local||low)&&!recentRuns.includes(c))for(const rev of [false,true]){
   const p=rev?c.points.slice().reverse():c.points
   const [x,y]=p[0],[u,v]=p.at(-1)
   const next=hypot(to[0]-u,to[1]-v),approach=hypot(from.x-x,from.y-y)
@@ -1133,16 +1514,25 @@ function corridorRun(s,from,to,rail,low=false,divert=false){
   const direct=hypot(to[0]-from.x,to[1]-from.y),length=hypot(u-x,v-y)
   if(approach>620||length>690||next<140)continue
   if(!divert&&(next>direct-180||dot<-.22*next*length))continue
-  options.push({p,cost:approach+next*.58+Math.random()*255})
+  options.push({p,c,cost:approach+next*.58+Math.random()*310})
  }
  if(!options.length)return false
- const p=options.sort((a,b)=>a.cost-b.cost)[0].p
+ const {p,c}=options.sort((a,b)=>a.cost-b.cost)[0]
+ recentRuns.push(c)
+ if(recentRuns.length>10)recentRuns.shift()
+ const backwards=low&&Math.random()<.2
  const curve=new T.CatmullRomCurve3(p.map(([x,y])=>new T.Vector3(x,y,0)))
  const span=curve.getLength(),n=Math.ceil(span/12),samples=curve.getSpacedPoints(n)
  const path=new T.CatmullRomCurve3(samples.map((v,i)=>{
   const a=new T.Vector3()
   for(let j=-5;j<=5;j++)a.addScaledVector(samples[clamp(i+j,0,n)],(6-Math.abs(j))/36)
-  a.z=surfaceElevation(a.x,a.y)+(low?14:rail?32:27)
+  // Smooth the grade and keep clearance across steep cuts.
+  let floor=-Infinity
+  for(let j=-2;j<=2;j++){
+   const q=samples[clamp(i+j,0,n)]
+   floor=Math.max(floor,surfaceElevation(q.x,q.y)-Math.abs(j)*.85)
+  }
+  a.z=Math.max(floor,surfaceElevation(a.x,a.y))+(c.local?12:low?14:rail?32:27)
   return a
  }))
  const start=path.getPoint(0),smooth=T.MathUtils.smoothstep
@@ -1150,20 +1540,22 @@ function corridorRun(s,from,to,rail,low=false,divert=false){
   const d=path.getPoint(Math.min(1,t+.21)).sub(path.getPoint(Math.max(0,t-.21)))
   return Math.atan2(-d.x,d.y)
  }
- const a=heading(0),r=106
- Object.assign(s,{kind:rail?'rail':low?'road pass':'highway',corridor:true,street:low,a,r,seconds:span/24,travel:0,legs:null,
+ const look=t=>heading(t)+(backwards?pi:0)
+ const a=look(0),r=106
+ Object.assign(s,{kind:rail?'rail':low?'road pass':'highway',corridor:true,backwards,street:low,a,r,seconds:span/(backwards?18:low?21:24),travel:0,legs:null,
   x:start.x-r*sin(a),y:start.y+r*cos(a),z:start.z+29-r*Math.tan(.21),h:r*Math.tan(.21)})
  const gust=gustTrack(s.seconds)
  s.run=t=>{
-  const p=path.getPoint(t),dive=1-smooth(t,0,.32),lift=smooth(t,.69,1)
-  yaw=heading(t)
+  const p=path.getPointAt(t),dive=1-smooth(t,0,.32),lift=smooth(t,.69,1)
+  yaw=look(path.getUtoTmapping(t))+.064*s.dir*sin(pi*t)**2
   pitch=.115+.095*dive+.052*lift
   const [offset,correction]=gust(t*s.seconds,.68*(1-dive)*(1-lift))
   const drift=offset+.18*sin(t*4.5)*sin(pi*t)
   distance=r/cos(pitch)
   target.set(p.x-r*sin(yaw)+drift*cos(yaw),p.y+r*cos(yaw)+drift*sin(yaw),
    p.z+29*dive+24*lift+.35*sin(t*5.5)-r*Math.tan(pitch))
-  s.roll=correction+.09*sin(t*pi)*sin(2*pi*t)
+  const turn=heading(Math.min(1,t+.14))-heading(Math.max(0,t-.14))
+  s.roll=(backwards?-1:1)*(correction+sin(t*pi)*(.065*sin(2*pi*t)+.18*sin(turn)))
  }
  return true
 }
@@ -1366,6 +1758,36 @@ function routeEye(out,p,a,b,d){
  const run=d*cos(b)
  out.set(p.x+run*sin(a),p.y-run*cos(a),p.z+d*sin(b))
 }
+// A sun shot is a moving interlude. Leave the chosen POI in the bag.
+let lastSunPass=0
+function goldenPass(next,from,vx,vy){
+ if(!demo.checked||!$('running').checked||shot?.onward||routeGoal||shot?.street||shot?.intro||!shot)return false
+ const light=tourSun(9)
+ const phase=light.x>0?1:-1
+ if(lastSunPass===phase||light.z<-.055||light.z>.14||wx.cloud>.86)return false
+ const a=Math.atan2(-light.x,light.y),fx=-sin(a),fy=cos(a)
+ const facing=cos(yaw-a),alignment=(vx*fx+vy*fy)/Math.max(.001,hypot(vx,vy))
+ // Avoid spinning the camera or reversing an established line of travel.
+ if(facing<.46||Math.abs(alignment)<.54||pitch>.79)return false
+ const dir=Math.sign(alignment),r=230,b=.115
+ const X=from.x+dir*fx*146,Y=from.y+dir*fy*146
+ if(reach(X+dir*fx*108,Y+dir*fy*108)>.92)return false
+ const height=Math.max(from.z+14,surfaceElevation(X,Y)+83)
+ const h=r*Math.tan(b)
+ Object.assign(next,{kind:'golden',roam:true,reverse:false,travel:0,turn:0,legs:null,
+  x:X+r*fx,y:Y+r*fy,z:height-h,a,r,h,seconds:18})
+ next.run=t=>{
+  const u=t*t*(3-2*t),run=dir*108*t
+  yaw=a+.07*next.dir*u
+  pitch=b-.045*u
+  distance=r/cos(pitch)
+  target.set(X+fx*run-r*sin(yaw),Y+fy*run+r*cos(yaw),height+16*u-r*Math.tan(pitch))
+  next.roll=0
+ }
+ lastSunPass=phase
+ return true
+}
+
 function flyNext(){
  if(shot?.entry){
   const next=shot.entry
@@ -1380,9 +1802,16 @@ function flyNext(){
  const permitted=n=>n!==$('places').value&&!visited.slice(-2).some(k=>k===n||hypot(presets[k][0]-presets[n][0],presets[k][1]-presets[n][1])<12)
  let choices=bag.filter(permitted)
  if(!choices.length){bag=stops.slice();choices=bag.filter(permitted)}
- // The opening street run is a lead-in, not one of the five visits.
+ // The opening street run is a lead-in, not one of the visits.
  const oldTownLeft=shot?.oldTownLeft||0
- if(oldTownLeft)choices=choices.filter(n=>openingStops.includes(n))
+ if(oldTownLeft){
+  const opening=choices.filter(n=>openingStops.includes(n))
+  choices=opening.length?opening:openingStops.filter(permitted)
+ }else if(!routeGoal&&!shot?.onward&&hypot(from.x,from.y)<550){
+  // Leave the central cluster rather than chaining nearby micro-stops.
+  const outside=choices.filter(n=>hypot(presets[n][0],presets[n][1])>570)
+  if(outside.length)choices=outside
+ }
  // Prefer destinations ahead of the actual camera motion, including strafes.
  let vx=-sin(yaw),vy=cos(yaw)
  if(shot?.duration){
@@ -1405,12 +1834,15 @@ function flyNext(){
  // Reserve the tenth transfer even when the previous run has a committed exit.
  const due=!oldTownLeft&&sinceStreet>=8
  const mode=oldTownLeft ? 1 : due ? .2 : interlude&&!routeGoal ? Math.random() : 1
- const roam=mode<.10&&reach(from.x,from.y)<.64
+ let roam=mode<.10&&reach(from.x,from.y)<.64
  const pool=oldTownLeft?choices:localAhead.length?localAhead:nearby
- let name=shot?.onward||routeGoal||pick(pool.length&&Math.random()<.88?pool:ahead.length?ahead:choices)
+ let name=shot?.onward||routeGoal||pick(pool.length&&Math.random()<.57?pool:ahead.length?ahead:choices)
  let next=plan(name)
  if(oldTownLeft)next.oldTownLeft=oldTownLeft-1
- if(roam){
+ if(!due&&goldenPass(next,from,vx,vy)){
+  roam=true
+  next.oldTownLeft=oldTownLeft
+ }else if(roam){
   const a=Math.atan2(-vx,vy),r=365,h=100+Math.random()*110
   const cx=from.x+440*vx/(hypot(vx,vy)||1),cy=from.y+440*vy/(hypot(vx,vy)||1)
   const sweep=next.dir*(.65+Math.random()*.95),radius=650+Math.random()*420
@@ -1440,8 +1872,8 @@ function flyNext(){
   next=next.canal?plan(name):next
   const far=dist(name)>745
   if(far)routeGoal=name
-  const low=due||sinceStreet>=4
-  if((far||mode<.64)&&(corridorRun(next,from,presets[name],false,low)||
+  const low=due||sinceStreet>=2||Math.random()<.32
+  if((far||mode<.79)&&(corridorRun(next,from,presets[name],false,low)||
     due&&corridorRun(next,from,presets[name],false,true,true)||
     corridorRun(next,from,presets[name],true,due))){
    next.onward=name
@@ -1559,7 +1991,7 @@ function flyNext(){
   }
   yaw=pose[0];pitch=pose[1];distance=pose[2];target.copy(pose[3]);shot.roll=pose[4]
  }
- flight={departureFocus:target.clone(),velocity,spin,name,next,x,y,z,eye,end,focus,dx,dy,path,long,high,bearing,
+ flight={fromFPV:isFPVRun(shot),departureFocus:target.clone(),velocity,spin,name,next,x,y,z,eye,end,focus,dx,dy,path,long,high,bearing,
   startYaw:yaw,startPitch:pitch,startD:distance,time:0,duration,
   lift:clamp(peak-(eye.z+end.z)*.5,0,length*.21),lead:1.55,
   cruiseYaw:yaw+wrap(bearing-yaw),exitTurn:wrap(next.a-bearing)}
@@ -1584,6 +2016,20 @@ function flyNext(){
 }
 // Rate-limit time along the actual 3D eye path, including dives and orbits.
 const tourStart=new T.Vector3(),tourEnd=new T.Vector3()
+// Transfers, free flights and mapped runs fly the quad. Location shots
+// use the planner's stabilized eye and a level horizon, including flybys.
+function isFPVRun(s){
+ return s?.kind!=="golden" && !!(s?.street||s?.corridor||s?.canal||s?.roam||s?.kind==='crossing')
+}
+function fpvWeight(f,s){
+ const ramp=T.MathUtils.smootherstep
+ if(!f)return isFPVRun(s)?1:0
+ const launch=f.fromFPV?1:ramp(f.time,0,Math.min(1.65,f.duration*.35))
+ const approach=isFPVRun(f.next)?1:ramp(f.duration-f.time,0,Math.min(2.6,f.duration*.48))
+ return launch*approach
+}
+const physicalEye=new T.Vector3(),lastStableEye=new T.Vector3(),stableVelocity=new T.Vector3()
+let stableSample=false
 function tourFrame(dt){
  if(!flight&&!shot)return advanceTour(dt)
  placeEye(tourStart,target,yaw,pitch,distance)
@@ -1591,11 +2037,19 @@ function tourFrame(dt){
  let step=f?Math.min(dt,f.duration-at):Math.min(dt,Math.max(0,left))
  for(let i=0;i<12;i++){
   advanceTour(step)
-  if(f!==flight)return
+  // Spend the fractional frame on the new move at both boundaries.
+  // Never replay time dropped by the route speed limiter.
+  if(f!==flight){
+   if(i===0&&dt-step>1e-8)tourFrame(dt-step)
+   return
+  }
   placeEye(tourEnd,target,yaw,pitch,distance)
   const travel=tourEnd.distanceTo(tourStart)
   if(!dt||travel<=26.7*dt||i===11){
-   if(f&&f.time>=f.duration)arrive(f)
+   if(f&&f.time>=f.duration){
+    arrive(f)
+    if(i===0&&dt-step>1e-8)tourFrame(dt-step)
+   }
    return
   }
   step*=i<3?26.55*dt/travel:.5
@@ -1652,7 +2106,7 @@ function advanceTour(dt){
  const initial=Math.atan(f.path(0,1))
  const follow=smooth(elapsed,f.depart?0:settleTime,f.depart?2.8:Math.min(span*.67,settleTime+3))
  const course=initial+(tangent-initial)*follow
- const aligned=f.depart||f.next.reverse||f.next.street||f.long?1:Math.abs(f.cruiseYaw+f.exitTurn-f.startYaw)<=pi?cruise:Math.round(cruise)
+ const aligned=f.next.kind==='golden'?0:f.depart||f.next.reverse||f.next.street||f.long?1:Math.abs(f.cruiseYaw+f.exitTurn-f.startYaw)<=pi?cruise:Math.round(cruise)
  // Blend headings before easing. Mixing pans of different durations
  // caused a short counter-pan on intermediate-distance transfers.
  const launchTurn=direct*(1-aligned)+(f.cruiseYaw-f.startYaw+initial)*aligned
@@ -1663,7 +2117,7 @@ function advanceTour(dt){
  pitch=f.startPitch*(1-enter)*(1-exit)+arrivalPitch*exit+blend*(f.long?11:highAngle(f,k))*rad
  distance=f.startD*(1-enter)*(1-exit)+arrivalD*exit+blend*(f.long?235:320)
  target.set(eyeX-distance*cos(pitch)*sin(yaw),eyeY+distance*cos(pitch)*cos(yaw),eyeZ-distance*sin(pitch))
- f.roll=Math.tanh(f.path(k,2)*1.3)*blend*(f.long?16:11)*rad+(f.next.roll||0)*exit
+ f.roll=Math.tanh(f.path(k,2)*1.3)*blend*(f.long?6:4)*rad+(f.next.roll||0)*exit
  }
 function arrive(f){
   if(f.name&&!f.next.roam&&!f.next.onward)demoStops++
@@ -1673,8 +2127,9 @@ function arrive(f){
 }
 function highAngle(f,k){return f.high?14+5*k:10+4*k}
 demo.onchange=()=>{
+ leaveAcro();guiding=false
  document.body.classList.toggle('showTour',demo.checked)
- if(demo.checked){orbit.checked=true;demoStops=0;bag=[];routeGoal=null;flyNext()}
+ if(demo.checked){orbit.checked=true;lastSunPass=0;demoStops=0;bag=[];routeGoal=null;flyNext()}
  else{shot=null;flight=null}
 }
 canvas.addEventListener('pointerdown',endDemo,true)
@@ -1682,8 +2137,9 @@ canvas.addEventListener('wheel',endDemo,{capture:true,passive:true})
 window.addEventListener('keydown',e=>{
  if(e.key==='Escape'||(!/INPUT|SELECT/.test(e.target.tagName)&&/^[wasdeq]$/i.test(e.key)))endDemo()
 },true)
-orbit.onchange=()=>{endDemo();if(orbit.checked)rollCamera();else shot=null}
+orbit.onchange=()=>{leaveAcro();endDemo();if(orbit.checked)rollCamera();else shot=null}
 function view(name){
+ leaveAcro()
  endDemo()
  if(name!=='Recent'&&$('recent')){$('recent').value='';$('recentNote').textContent=''}
  const [x,y,z,a,b,d]=presets[name]
@@ -1802,7 +2258,7 @@ const dome=new T.Mesh(new T.SphereGeometry(13000,48,24),new T.ShaderMaterial({
   vapour+=vec3(.39,.42,.46)*smoothstep(.05,.42,solar.z)*(1.-clouds*.7)*(1.-smoothstep(.46,.79,n));
   sky=mix(sky,vapour,opacity*.96);
   // Carry the gradient down to the distant terrain. Keep the solar disc independent.
-  sky=mix(horizon,sky,smoothstep(-.012,horizonWidth,d.z));
+  sky=mix(horizon,sky,smoothstep(-.012,horizonWidth+.068*(1.-smoothstep(-.14,.02,solar.z)),d.z));
   sky+=vec3(1.,.84,.58)*glow*(1.-opacity)*2.*smoothstep(.99987,.99996,s)*smoothstep(-.006,.002,d.z);
   // Slightly enlarge the disc for readability. Surface normals face the observer.
   float md=length(d-lunar);
@@ -1825,14 +2281,26 @@ const dome=new T.Mesh(new T.SphereGeometry(13000,48,24),new T.ShaderMaterial({
    float tail=exp(-max(0.,lag)*24.)*smoothstep(-2.*width,0.,lag);
    sky+=vec3(.69,.85,1.)*flash*tail*exp(-across*across)*starlight*(1.-opacity)*1.8;
   }
-  gl_FragColor=vec4(sky,1.);
+  // Stable interleaved gradient noise before the 8-bit linear target.
+  float grain=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+  sky+=grain*(1.-smoothstep(-.12,.08,solar.z))/255.;
+  gl_FragColor=vec4(max(sky,vec3(0.)),1.);
   #include <colorspace_fragment>
  }`
 }))
 dome.frustumCulled=false;dome.renderOrder=10;scene.add(dome)
 const stars=makeStars(scene,air,dome)
 let baseHaze=0
-const climate=raumaClimate(Object.assign(id=>$(id),{rateAt:ms=>demoSpeed(solarAt(ms).direction.z),flight:()=>flight,earlyTour:()=>demoStops<=10,opening:()=>shot?.intro||flight?.next.central||shot?.central,stop:()=>{if(demo.checked)endDemo()}}),updateLight)
+// Delay the 24-second seasonal blend by 15 seconds of camera travel.
+// The next shot is the central street run, including its exit loop.
+function openingSeason(){
+ const delay=15
+ if(shot?.intro)return clamp(1-(remaining+delay)/shot.duration,0,1)
+ if(shot?.central)return clamp(1+(shot.duration-remaining-delay)/openingDuration,0,1)
+ return null
+}
+const openingDuration=24
+const climate=raumaClimate(Object.assign(id=>$(id),{rateAt:ms=>demoSpeed(solarAt(ms).direction.z),flight:()=>flight,descent:openingSeason,earlyTour:()=>demoStops<=10,opening:()=>shot?.intro||flight?.next.central||shot?.central,stop:()=>{if(demo.checked)endDemo()}}),updateLight)
 const wx=climate.state
 function atmosphere(up,light,clear,decl){
  const style=Number($('styling').value)/100
@@ -1936,9 +2404,14 @@ function solarAt(advance){
  const up=sin(L)*sin(decl)+cos(L)*cos(decl)*cos(A)
  return {decl,direction:new T.Vector3(-cos(decl)*sin(A),cos(L)*sin(decl)-sin(L)*cos(decl)*cos(A),up).normalize()}
 }
-function demoSpeed(up){return 240*(1+T.MathUtils.smoothstep(-up,0,.045))}
+function demoSpeed(up){
+ const step=T.MathUtils.smoothstep
+ const golden=step(up,-.11,-.045)*(1-step(up,.105,.17))
+ return 240*(1+step(-up,0,.045))*(1-.75*golden)
+}
 function tourSun(seconds){
- return solarAt($('running').checked?seconds*wx.demoRate*1000:0).direction
+ const ms=$('running').checked?seconds*1000:0
+ return solarAt(ms*demoSpeed(solarAt(ms*wx.demoRate*.5).direction.z)).direction
 }
 // Monthly linear RGB anchors for a representative cereal field.
 const cropEnd=new T.Vector3()
@@ -1956,6 +2429,7 @@ function updateLight(){
  setTowerTime(Math.floor(mins))
  const {direction,decl}=solarAt(0),up=direction.z
  wx.demoRate=demoSpeed(up)
+ if(up>.2||up<-.14)lastSunPass=0
  const light=clamp((up+.13)*4,0,1),clear=true
  shade.aim(direction)
  if(wx.blend){
@@ -1994,8 +2468,10 @@ function updateLight(){
  $('environment').hidden=inspect
  uniforms.isolate.value=mode==='ao'
  setAO()
+ fieldBeams.visible=!inspect&&uniforms.night.value>.01
  flakes.visible=!inspect&&Math.abs(wx.wet)>.08
- flakes.geometry.setDrawRange(0,Math.floor(flakes.geometry.attributes.position.count*Math.min(1,Math.abs(wx.wet)*1.4)))
+ snowfall.value=wx.wet>0?1:0
+ flakes.geometry.setDrawRange(0,Math.floor((snowfall.value?snowCount:rainCount)*Math.min(1,Math.abs(wx.wet)*1.4)))
  flakes.material.size=sky.value==='Rain'?.095:sky.value==='Sun flurries'?.145:.104
  snowDepth(uniforms.coverage.value,inspect)
  $('cover').value=snow.value+'%'
@@ -2068,7 +2544,7 @@ canvas.onpointerup=e=>{
 }
 canvas.onwheel=e=>{shot=null;distance=clamp(distance*Math.exp(e.deltaY*.0018),3,6750)}
 onkeydown=e=>{if(!['INPUT','SELECT'].includes(e.target.tagName))keys.add(e.key.toLowerCase())}
-onkeyup=e=>keys.delete(e.key.toLowerCase());onblur=()=>keys.clear()
+onkeyup=e=>keys.delete(e.key.toLowerCase());onblur=()=>{keys.clear();if(acro.checked)leaveAcro()}
 // Depth-aware resolve. Keep nearby panes and silhouettes sharp, including
 // when looking down on the whole district from above the roofs.
 const buffer=new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1),samples:renderer.capabilities.isWebGL2?2:0})
@@ -2101,12 +2577,18 @@ function mistField(stands){
 }
 const blur={ice:uniforms.freeze,canalView:{value:false},grove:{value:null},dawn:{value:0},mistSun:air.solar,windTime:air.elapsed,
  eyeWorld:{value:camera.matrixWorld},invProj:{value:camera.projectionMatrixInverse},softSwitch:{value:0},distanceStrength:{value:0},airTint:air.horizon,airDensity:{value:0},night:uniforms.night,clearLens:{value:false},nearPlane:{value:camera.near},src:{value:buffer.texture},depthMap:{value:buffer.depthTexture},
- texel:{value:new T.Vector2()},focusDistance:{value:1},mini:{value:0},pixelScale:{value:1}}
+ previousClip:{value:new T.Matrix4()},exposure:{value:0},streakLimit:{value:0},viewportFraction:{value:new T.Vector2(1,1)},texel:{value:new T.Vector2()},focusDistance:{value:1},mini:{value:0},pixelScale:{value:1}}
 resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
  uniforms:blur,depthWrite:false,depthTest:false,
  vertexShader:`varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`,
  fragmentShader:`uniform sampler2D src,depthMap;
- uniform vec2 texel;
+ uniform vec2 texel,viewportFraction;
+ uniform mat4 previousClip;
+ uniform float exposure,streakLimit;
+ vec2 activeUV(vec2 p,float lod){
+  vec2 edge=texel*exp2(ceil(lod))*.75;
+  return clamp(p,edge,1.-edge)*viewportFraction;
+ }
  uniform float softSwitch,distanceStrength,nearPlane,focusDistance,mini,pixelScale,night;
  uniform bool clearLens;
  uniform mat4 eyeWorld,invProj;
@@ -2122,7 +2604,7 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
  }
  varying vec2 v;
  void main(){
-  float z=texture2D(depthMap,v).r;
+  float z=texture2D(depthMap,activeUV(v,0.)).r;
   float d=nearPlane*14500./(14500.*(1.-z)+nearPlane*z);
   // Ordinary lens keeps the entire orbit target and foreground sharp.
   float start=max(95.,focusDistance*1.08);
@@ -2135,14 +2617,36 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
    radius=mini*10.*coc;
   }
   float r=z>=.9999999?0.:radius*pixelScale;
-  vec3 c=texture2DLodEXT(src,v,softSwitch).rgb;
+  vec3 c=texture2DLodEXT(src,activeUV(v,softSwitch),softSwitch).rgb;
+  // Reproject into the previous camera without sampling a previous color frame.
+  if(exposure>0. && z<.9999999){
+   vec4 old=previousClip*vec4(v*2.-1.,z*2.-1.,1.);
+   if(old.w>.001){
+    vec2 span=(v-.5-.5*old.xy/old.w)*exposure;
+    float px=length(span/texel);
+    if(px>.65){
+     span*=min(1.,streakLimit/max(.01,px));
+     vec3 sum=c;
+     float weight=1.;
+     for(int k=-3;k<=3;k++){
+      if(k==0)continue;
+      vec2 uv=activeUV(v+span*(float(k)/6.),softSwitch);
+      float sampleZ=texture2DLodEXT(depthMap,uv,0.).r;
+      float w=1.-smoothstep(.04,.23,abs(sampleZ-z)/max(.000001,1.-z+nearPlane/14500.));
+      sum+=texture2DLodEXT(src,uv,softSwitch).rgb*w;
+      weight+=w;
+     }
+     c=mix(c,sum/weight,smoothstep(.65,1.8,px));
+    }
+   }
+  }
   if(r>.25){
    float level=log2(max(1.,r*.86));
    vec2 stepUV=texel*r*.48;
-   vec3 soft=texture2DLodEXT(src,v+stepUV,level).rgb+
-             texture2DLodEXT(src,v-stepUV,level).rgb+
-             texture2DLodEXT(src,v+stepUV*vec2(1.,-1.),level).rgb+
-             texture2DLodEXT(src,v+stepUV*vec2(-1.,1.),level).rgb;
+   vec3 soft=texture2DLodEXT(src,activeUV(v+stepUV,level),level).rgb+
+             texture2DLodEXT(src,activeUV(v-stepUV,level),level).rgb+
+             texture2DLodEXT(src,activeUV(v+stepUV*vec2(1.,-1.),level),level).rgb+
+             texture2DLodEXT(src,activeUV(v+stepUV*vec2(-1.,1.),level),level).rgb;
    c=mix(c,soft*.25,smoothstep(.25,1.35,r));
   }
   // Aerial perspective: remove local contrast gradually along the sightline.
@@ -2178,7 +2682,7 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
      vec2 st=.5-scale*q.xy/q.z;
      vec2 edge=min(st,1.-st);
      if(min(edge.x,edge.y)<=0.)break;
-     float depth=texture2DLodEXT(depthMap,st,0.).r;
+     float depth=texture2DLodEXT(depthMap,activeUV(st,0.),0.).r;
      float sceneZ=nearPlane*14500./(14500.*(1.-depth)+nearPlane*depth);
      if(-q.z>sceneZ){
       float lo=lastT,hi=reach;
@@ -2186,13 +2690,13 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
        float mid=.5*(lo+hi);
        q=viewRay*d+bounce*mid;
        st=.5-scale*q.xy/q.z;
-       depth=texture2DLodEXT(depthMap,st,0.).r;
+       depth=texture2DLodEXT(depthMap,activeUV(st,0.),0.).r;
        sceneZ=nearPlane*14500./(14500.*(1.-depth)+nearPlane*depth);
        if(-q.z>sceneZ)hi=mid;else lo=mid;
       }
       float confidence=(1.-smoothstep(.6,3.,abs(-q.z-sceneZ)))*smoothstep(.0,.09,min(edge.x,edge.y));
       float fade=(1.-smoothstep(65.,110.,eyeWorld[3].z))*(1.-smoothstep(80.,180.,d))*(1.-smoothstep(48.,78.,reach))*(1.-ice);
-      vec3 reflection=texture2DLodEXT(src,st,1.65+.45*abs(ripple)).rgb;
+      vec3 reflection=texture2DLodEXT(src,activeUV(st,1.65+.45*abs(ripple)),1.65+.45*abs(ripple)).rgb;
       c=mix(c,reflection,.36*grazing*confidence*fade);
       break;
      }
@@ -2229,8 +2733,8 @@ resolve.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
   // Reuse the lens mip chain. Warm highlights spread into darker pixels.
   if(night>.001){
    float lod=log2(max(1.,pixelScale));
-   vec3 tight=texture2DLodEXT(src,v,2.1+lod).rgb;
-   vec3 wide=texture2DLodEXT(src,v,3.55+lod).rgb;
+   vec3 tight=texture2DLodEXT(src,activeUV(v,2.1+lod),2.1+lod).rgb;
+   vec3 wide=texture2DLodEXT(src,activeUV(v,3.55+lod),3.55+lod).rgb;
    // Soften broad warm surfaces at both sun crossings, preserving bright lamp cores.
    float lowSun=(1.-smoothstep(.055,.20,mistSun.z))*smoothstep(-.13,-.035,mistSun.z);
    float spread=1.-.5*lowSun*(1.-smoothstep(.75,1.35,tight.r));
@@ -2249,10 +2753,68 @@ function warmTransit(){
   const scale=Math.min(.68,.86/renderer.getPixelRatio())
   transitBuffer.setSize(Math.round(canvas.width*scale),Math.round(canvas.height*scale))
   renderer.setRenderTarget(transitBuffer)
+  // Prepare distant landmark lighting with the scene lights and pass format.
+  for(const mesh of buildings){
+   if(mesh.userData.landmark===124812750||mesh.userData.landmark===73048955)
+    renderer.compileAsync(mesh,camera,scene).catch(console.warn)
+  }
+  // Compile one representative of each shared street shader before
+  // a distant pan first reveals a shop window or bridge.
+  for(const sample of [scene.children.find(m=>m.material===interiors),scene.children.find(m=>m.userData.span)]){
+   if(sample)renderer.compileAsync(sample,camera,scene).catch(console.warn)
+  }
   renderer.clear()
   renderer.setRenderTarget(null)
 }
-function renderView(fast){
+// Resize only the viewport under sustained pressure. Ignore isolated stalls.
+const safariView=/Version\/.*Safari/.test(navigator.userAgent)
+let quality=1,goalQuality=1,elapsedBudget=0,late=0,samples=0
+function adapt(seconds){
+ if(document.hidden||seconds<=0||seconds>.09)return
+ elapsedBudget+=seconds;samples++
+ if(seconds>interval*.001+Math.max(.002,interval*.00012))late++
+ if(elapsedBudget>.7){
+  if(late>samples*.14)goalQuality=Math.max(safariView?.83:.69,goalQuality-.085)
+  else if(late===0)goalQuality=Math.min(1,goalQuality+.021)
+  samples=late=elapsedBudget=0
+ }
+ quality+=clamp(goalQuality-quality,-seconds*.14,seconds*.05)
+}
+const motionSelect=$('motion')
+const lastClip=new T.Matrix4(),lastEye=new T.Vector3(),lastRotation=new T.Quaternion()
+let motionMode='',motionStamp=0,nextDue=0,interval=0
+let rafStamp=0,fastTicks=0
+function scheduleRender(now){
+ const tick=now-rafStamp
+ rafStamp=now
+ // A delayed callback followed by a short interval is normal on 60 Hz
+ // panels. Only engage the 60 Hz limiter for sustained faster callbacks.
+ fastTicks=tick>100?0:clamp(fastTicks+(tick<13?1:-1),0,8)
+ const mode=motionSelect.value
+ if(mode!==motionMode||document.hidden||now-nextDue>150){
+  motionMode=mode;motionStamp=0;nextDue=now
+  interval=1000/(mode==='cinema'||mode==='plus'?30:60)
+  framePeriod=interval*.001
+ }
+ if(interval<20&&fastTicks<4){nextDue=now+interval;return true}
+ if(now+2<nextDue)return false
+ nextDue+=interval
+ if(nextDue<=now+2)nextDue=now+interval
+ return true
+}
+function updateMotion(now){
+ if(motionMode==="standard"){blur.exposure.value=0;motionStamp=0;return}
+ camera.updateMatrixWorld()
+ const seconds=(now-motionStamp)*.001
+ const valid=motionStamp&&seconds>.003&&seconds<.09&&lastEye.distanceTo(camera.position)<15&&lastRotation.angleTo(camera.quaternion)<.55
+ const shutter=motionMode==='standard'?0:motionMode==='smooth'?.25:motionMode==='plus'?2/3:.5
+ blur.exposure.value=valid?shutter*Math.min(1,interval*.001/seconds):0
+ blur.streakLimit.value=(flakes.visible?3.5:12)*blur.pixelScale.value
+ blur.previousClip.value.copy(lastClip).multiply(camera.matrixWorld).multiply(camera.projectionMatrixInverse)
+ lastClip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+ lastEye.copy(camera.position);lastRotation.copy(camera.quaternion);motionStamp=now
+}
+function renderView(fast,now){
  const pass=fast?transitBuffer:buffer
  blur.src.value=pass.texture
  blur.depthMap.value=pass.depthTexture
@@ -2263,22 +2825,34 @@ function renderView(fast){
  blur.dawn.value=blur.grove.value&&$('mode').value==='color'?
   stepMist(solar.x,0,.4)*stepMist(solar.z,-.075,.025)*(1-stepMist(solar.z,.09,.29))*(1-.65*wx.cloud):0
  const eye=camera.position
- blur.canalView.value=eye.z<115&&eye.x> -1960&&eye.x<970&&eye.y> -440&&eye.y<520&&uniforms.freeze.value<1&&$('mode').value==='color'
- if(!dome.visible||(!fast&&!blur.canalView.value&&!blur.dawn.value&&blur.clearLens.value&&uniforms.night.value<.001)){renderer.render(scene,camera);return}
+ blur.canalView.value=eye.z<110&&eye.x> -1960&&eye.x<970&&eye.y> -440&&eye.y<520&&uniforms.freeze.value<1&&$('mode').value==='color'
+ if(!dome.visible||(motionMode==='standard'&&!fast&&!blur.canalView.value&&!blur.dawn.value&&blur.clearLens.value&&uniforms.night.value<.001)){motionStamp=0;renderer.render(scene,camera);return}
  const {width:w,height:h}=canvas
  const tiny=lens.value==='tiny'
  // Reduce the scene pass on high-DPI displays. Keep at least one pixel per CSS pixel.
- const scale=fast?Math.min(.68,.86/renderer.getPixelRatio()):Math.min(tiny?1.3/renderer.getPixelRatio():1,demo.checked?.86:1)
+ const scale=fast?Math.min(safariView?.78:.68,.86/renderer.getPixelRatio()):Math.min(tiny?1.3/renderer.getPixelRatio():1,demo.checked?(safariView?.95:.86):1)
  pass.setSize(Math.round(w*scale),Math.round(h*scale))
  blur.nearPlane.value=camera.near
  blur.focusDistance.value=camera.position.distanceTo(target)
  blur.mini.value=tiny?Number(aperture.value)/100:0
- blur.pixelScale.value=renderer.getPixelRatio()*scale
- blur.texel.value.set(1/pass.width,1/pass.height)
+ const rw=Math.max(1,Math.round(pass.width*quality)),rh=Math.max(1,Math.round(pass.height*quality))
+ pass.viewport.set(0,0,rw,rh)
+ blur.viewportFraction.value.set(rw/pass.width,rh/pass.height)
+ blur.pixelScale.value=renderer.getPixelRatio()*scale*quality
+ blur.texel.value.set(1/rw,1/rh)
+ updateMotion(now)
  renderer.setRenderTarget(pass);renderer.render(scene,camera)
  renderer.setRenderTarget(null);renderer.render(resolve,screenCamera)
 }
-onresize=()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.setSize(innerWidth,innerHeight)}
+onresize=()=>{
+ camera.aspect=innerWidth/innerHeight
+ camera.updateProjectionMatrix()
+ // The full-screen lens pass runs at output resolution even when the
+ // scene viewport shrinks. Keep its cost bounded on large WebKit windows.
+ const budget=safariView?Math.max(1,Math.sqrt(3000000/(innerWidth*innerHeight))):1.6
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.6,budget))
+ renderer.setSize(innerWidth,innerHeight)
+}
 onresize()
 const initial=new URLSearchParams(location.search)
 if(initial.get('reflections')==='0'){$('reflections').checked=false;$('reflections').onchange()}
@@ -2306,7 +2880,7 @@ await viewLinks(initial,()=>[target.x,target.y,target.z,yaw/rad%360,pitch/rad,di
 const early=preview.stop()
 if(!early&&!['address','view','place','s_day','s_hour','s_sky','s_snow'].some(k=>initial.has(k))&&initial.get('demo')!=='0'){
  demo.checked=true
- hour.value=270 // 04:30 Helsinki time, automatic tour only
+ hour.value=210 // 03:30 Helsinki time, automatic tour only
  document.body.classList.add('showTour')
  linger()
  // The poster was captured at 16:9. Match object-fit:cover using projection
@@ -2315,7 +2889,7 @@ if(!early&&!['address','view','place','s_day','s_hour','s_sky','s_snow'].some(k=
  // Precompute the actual first street pose so the descent can meet it
  // directly, without invoking the inter-POI flight planner.
  const exits=openingStops
- const entry={central:true,oldTownLeft:5,onward:exits[Math.floor(Math.random()*exits.length)],lead:0}
+ const entry={central:true,oldTownLeft:Math.random()<.5?2:3,onward:exits[Math.floor(Math.random()*exits.length)],lead:0}
  streetRun(entry,13876403)
  entry.duration=entry.seconds
  shot.entry=entry
@@ -2324,7 +2898,7 @@ if(!early&&!['address','view','place','s_day','s_hour','s_sky','s_snow'].some(k=
  routeEye(gate,target,yaw,pitch,distance)
  const gatePitch=pitch,gateRange=distance
  const smooth=T.MathUtils.smoothstep
- shot.duration=remaining=24
+ shot.duration=remaining=openingDuration
  shot.run=t=>{
   const u=t*t*(2-t),align=smooth(t,.72,1)
   const radius=60+55*u,h=418-352*u
@@ -2369,8 +2943,9 @@ function matchPreview(now){
   previewImage.style.opacity='0'
  }
 }
+const coreBuildingCount=features.filter(f=>f[1].building).length
 let firstDraw=Infinity
-let lastDemoEye=null,slowestFrame=0
+let slowestFrame=0
 let first=true
 let last=performance.now(),then=last,frames=0,framePeriod=1/60
 // Keep the clock on visible wall time. Camera smoothing has its own delta.
@@ -2382,11 +2957,12 @@ function clockDelta(now){
  return previous===null||clockStamp===null?0:(clockStamp-previous)/1000
 }
 function animate(now){
+ if(!scheduleRender(now)){requestAnimationFrame(animate);return}
  const elapsed=Math.max(0,(now-last)/1000)
  last=Math.max(last,now)
+ adapt(elapsed)
  const dt=Math.min(.07,elapsed)
  matchPreview(now)
- climate.sync(clockDelta(now))
  if(['a','d','w','s','e','q'].some(k=>keys.has(k)))shot=null
  // Never replay elapsed time after a streaming stall or a background pause.
  if(demo.checked){
@@ -2395,36 +2971,53 @@ function animate(now){
   const step=elapsed===0?0:framePeriod
   slowestFrame=Math.max(slowestFrame,elapsed)
   if(!document.hidden&&!previewImage&&(!preview.aerial||!first))tourFrame(step)
- }else {lastDemoEye=null;moveCamera(dt)}
+ }else {guiding=false;stableSample=false;moveCamera(dt)}
+ climate.sync(clockDelta(now))
  let speed=dt*(keys.has('shift')?380:clamp(distance*.36,5,180))
  let f=(keys.has('w')-keys.has('s'))*speed,r=(keys.has('d')-keys.has('a'))*speed
- if(!demo.checked)travel(target,r*cos(yaw)-f*sin(yaw),f*cos(yaw)+r*sin(yaw))
- if(!demo.checked)target.z=clamp(target.z+speed*(keys.has('e')-keys.has('q')),-20,450)
+ if(!demo.checked&&!acro.checked)travel(target,r*cos(yaw)-f*sin(yaw),f*cos(yaw)+r*sin(yaw))
+ if(!demo.checked&&!acro.checked)target.z=clamp(target.z+speed*(keys.has('e')-keys.has('q')),-20,450)
  placeEye(camera.position,target,yaw,pitch,distance)
- const floor=surfaceElevation(camera.position.x,camera.position.y)
+ let floor=surfaceElevation(camera.position.x,camera.position.y)
+ const fpv=demo.checked?fpvWeight(flight,shot):0
  if(demo.checked){
-  // Low frequency drift in camera space. Never perturb the path integrator.
-  const sec=now*.001,amount=shot?.street||shot?.canal||shot?.corridor?0:flight?Math.sin(pi*flight.time/flight.duration):shot?.duration?sin(pi*clamp(remaining/(shot.duration-(shot.lead||0)),0,1)):0
-  const slip=.43*sin(sec*.72)*amount
-  camera.position.x+=slip*cos(yaw);camera.position.y+=slip*sin(yaw)
-  camera.position.z+=.36*sin(.87*sec)*amount
-  const height=clamp(camera.position.z,floor+(shot?.street||shot?.intro?1.5:shot?.canal?5:25),floor+540)
-  if(height!==camera.position.z){
-   const run=distance*cos(pitch)
-   distance=Math.hypot(run,height-target.z)
-   pitch=Math.atan2(height-target.z,run)
-   camera.position.z=height
+  const moving=!document.hidden&&!previewImage&&elapsed>0
+  const runClearance=shot?.street?1.5:shot?.canal?5:shot?.corridor||flight?2:25
+  const clearanceGoal=shot?.intro?1.5:T.MathUtils.lerp(25,runClearance,fpv)
+  camera.position.z=Math.max(camera.position.z,floor+clearanceGoal)
+  if(fpv===0){
+   // Track the actual dolly velocity for release, without integrating wind
+   // or feeding body drift into a stabilized pan.
+   if(moving){
+    if(stableSample)stableVelocity.subVectors(camera.position,lastStableEye).multiplyScalar(1/framePeriod).clampLength(0,30)
+    else stableVelocity.setScalar(0)
+    lastStableEye.copy(camera.position)
+    stableSample=true
+   }
+   guiding=false
+  }else{
+   if(!guiding){
+    drone.reset(stableSample?lastStableEye:camera.position,yaw)
+    if(stableSample){
+     body.v.copy(stableVelocity)
+     drone.velocity.copy(stableVelocity)
+    }
+    guiding=true
+    stableSample=false
+   }
+   if(moving)drone.follow(camera.position,yaw,framePeriod,shot?.flipAngle||0)
+   body.sample(physicalEye)
+   camera.position.lerp(physicalEye,fpv)
+   floor=surfaceElevation(camera.position.x,camera.position.y)
+   if(camera.position.z<floor+1.35){
+    body.p.z=camera.position.z=floor+1.35
+    body.v.z=Math.max(0,body.v.z)
+   }
   }
- }
- camera.position.z=Math.max(camera.position.z,floor+1.25)
- // Include terrain clearance and cosmetic drift in the final demo speed limit.
- if(demo.checked){
-  if(lastDemoEye){
-   const delta=camera.position.distanceTo(lastDemoEye)
-   if(delta>framePeriod*27.7)camera.position.lerp(lastDemoEye,1-framePeriod*27.7/delta)
-   lastDemoEye.copy(camera.position)
-  }else lastDemoEye=camera.position.clone()
- }
+ }else if(acro.checked){
+  pilotFrame(document.hidden?0:dt)
+  floor=surfaceElevation(body.p.x,body.p.y)
+ }else camera.position.z=Math.max(camera.position.z,floor+1.25)
  // CSS clockwise rotation corresponds to a positive camera-local roll.
  const progress=shot?.intro?clamp(1-remaining/shot.duration,0,1):1
  const settle=1-T.MathUtils.smoothstep(progress,0,.65)
@@ -2448,17 +3041,9 @@ function animate(now){
   flight.prefetched=true
   updateTiles.prefetch(flight.focus,flight.end,now)
  }
- if(fast&&!flight.midReady&&left<4.2&&flight.time>1.5){
-  refreshRoads(flight.end,flight.focus,'mid')
-  flight.midReady=true
- }else if(fast&&!flight.painted&&left<2.6&&flight.time>2){
-  refreshRoads(flight.end,flight.focus,'near')
-  flight.painted=true
- }
  uniforms.poolBlend.value=Math.min(1,uniforms.poolBlend.value+dt/1.35)
  updateTiles(camera.position,target,now,fast,fast&&left<2.4)
- if(fast&&flight.painted&&!Number.isFinite(uniforms.roadNearCenter.value.x))refreshRoads(flight.end,flight.focus,'near')
- if(!fast)refreshRoads(camera.position,target)
+ refreshRoads(camera.position,target)
  if(!cruise||now-(flight.forestTick||0)>100){
   if(fast)flight.forestTick=now
   refreshForest(camera)
@@ -2467,9 +3052,9 @@ function animate(now){
  // A world-up lookAt flips 180 degrees at each pole of a vertical loop.
  // Rotate the camera explicitly through the poles, including inverted flight.
  if(shot?.street)camera.rotation.set(pi/2-pitch,0,yaw,'ZXY')
- else camera.lookAt(target)
+ else if(!acro.checked)camera.lookAt(target)
  if(settle)camera.rotateZ(initialRoll*settle)
- const bankAngle=flight?.roll??shot?.roll??0
+ const bankAngle=fpv*((flight?.roll??shot?.roll??0)+drone.bank)
  if(Number.isFinite(bankAngle)&&bankAngle)camera.rotateZ(bankAngle)
  dome.position.copy(camera.position);air.elapsed.value=now*.001;stars.animate(air.elapsed.value)
  scene.fog.density=baseHaze/(1+Math.max(0,camera.position.z-35)*.005)
@@ -2486,26 +3071,33 @@ function animate(now){
   const gap=sphere.center.distanceTo(camera.position)-sphere.radius
   m.visible=(!dome.visible||gap<horizon)&&(!m.userData.detail||gap<1000)
  }
- // Keep short hops continuously shaded. On longer flights hold the cached
- // departure until clear of the launch, then warm the arrival before landing.
- const shadowRange=camera.position.distanceTo(target)*uniforms.dayContrast.value
- if(fast&&flight.duration>=10&&left>4.5){
-  const away=camera.position.distanceTo(flight.launchEye??=camera.position.clone())
-  const fade=Math.max(ease(flight.time,2.7,5.4)*ease(away,12,72),1-ease(left,4.5,6.8))
-  shade.cruise(now,1-fade)
- }else{
-  const gain=fast&&flight.duration>=10?1-ease(left,1.15,4.5):1
-  const anchor=fast?flight.departureFocus.clone().lerp(target,ease(flight.time,0,Math.min(3,flight.duration*.6))):target
-  shade.update(anchor,surfaceElevation(anchor.x,anchor.y),now,shadowRange,gain)
+ // Track the visible ground through cruise, without parking the sun map.
+ const focus=uniforms.roadFocus.value
+ const shadowRange=Math.max(150,camera.position.distanceTo(target)*uniforms.dayContrast.value)
+ // Prepare depth variants and allocate the shadow targets under the
+ // opening preview. Restore the true solar intensity before colour rendering.
+ const lightLevel=sun.intensity
+ if(first&&previewImage&&demo.checked&&!lightLevel)sun.intensity=1e-6
+ shade.update(focus,surfaceElevation(focus.x,focus.y),now,shadowRange)
+ shade.distant(scene,now)
+ sun.intensity=lightLevel
+ cullGround()
+ // Only trim remote stands beyond the local shadow footprint.
+ for(const m of regionalTiles){
+  if(!m.visible||m.userData.label!=='Woodland')continue
+  const g=m.geometry
+  if(g.boundingSphere.distanceToPoint(camera.position)<1600)continue
+  if(!g.boundingBox)g.computeBoundingBox()
+  m.visible=groundFrustum.intersectsBox(g.boundingBox)
  }
- renderView(fast&&flight.time>.32&&left>.9);frames++
+ renderView(fast&&flight.time>.32&&left>.9,now);frames++
  if(first){
   firstDraw=now
-  first=false;performance.mark('city-visible');requestAnimationFrame(loadSurroundings);setTimeout(warmTransit,2600)}
+  first=false;performance.mark('city-visible');requestAnimationFrame(loadSurroundings);setTimeout(prepareTerrain,900);setTimeout(warmTransit,2600)}
  if(now-then>700){
  const seconds=name=>(performance.getEntriesByName(name)[0].startTime/1000).toFixed(2)
  $('perf').title='First preview '+seconds('square-visible')+' s · City '+seconds('city-visible')+' s · '+updateTiles.stats()+' · Peak frame '+Math.round(slowestFrame*1000)+' ms';slowestFrame=0
- $('perf').value=Math.round(camera.position.z-floor)+' m AGL · '+(surfaceElevation(target.x,target.y)+datum).toFixed(1)+' m N2000 · '+Math.round(frames*1000/(now-then))+' FPS  ·  '+(features.filter(f=>f[1].building).length+totalHouses+fringeHouses.length+1)+' buildings'
+ $('perf').value=Math.round(camera.position.z-floor)+' m AGL · '+(surfaceElevation(target.x,target.y)+datum).toFixed(1)+' m N2000 · '+Math.round(frames*1000/(now-then))+' FPS  ·  '+(coreBuildingCount+totalHouses+fringeHouses.length+1)+' buildings'
  then=now;frames=0
  }
  requestAnimationFrame(animate)

@@ -31,7 +31,7 @@ if(typeof window==='undefined'&&typeof importScripts==='function'){
 }
 // Mesh generation is serial (the city modeller shares scratch arrays).
 // Coarse massing persists during flights. Fetch detailed tiles ahead of motion.
-function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
+function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[]){
  const shape=new T.BoxGeometry()
  const count=shape.attributes.position.count
  shape.setAttribute('kind',new T.Uint8BufferAttribute(new Uint8Array(count),1))
@@ -65,6 +65,14 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
    float fade=smoothstep(645.,990.,distance(worldP,cameraPosition));
    if(fade>fract(52.982*fract(dot(floor(gl_FragCoord.xy)+19.,vec2(.06711056,.00583715)))))discard;`)
  }
+ let drawCars;const fleet=(rows,meshes)=>(drawCars??=parkingFleet(scene,props))(rows,meshes)
+ const lots=new Map()
+ for(const row of parkedRows){
+  const key=Math.floor(row[0]/400)+','+Math.floor(row[1]/400)
+  if(!lots.has(key))lots.set(key,[])
+  lots.get(key).push(row)
+ }
+ for(const rows of lots.values())fleet(rows)
  const base=m=>m.userData.detail?props:mat
  for(const m of regionalTiles)if(m.userData.detail&&m.material===mat)m.material=props
  function blend(e,dt){
@@ -96,6 +104,7 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
  function remove(e){
   scene.remove(...e.meshes)
   for(const mesh of e.meshes){
+   if(mesh.userData.parked){mesh.dispose();continue}
    mesh.geometry.dispose()
    const i=regionalTiles.indexOf(mesh)
    if(i>=0)regionalTiles.splice(i,1)
@@ -146,7 +155,16 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
    const controller=e.pending=new AbortController()
    running++
    packed(e.key,true,controller.signal).then(data=>{
-    if(!controller.signal.aborted){e.ready=data;prepare()}
+    if(!controller.signal.aborted){
+     // Extract before dispatch so the worker and fallback both omit legacy boxes.
+     e.parking=[]
+     if(data.props)data.props=data.props.filter(([kind,x,y,a])=>{
+      if(kind!=='parked')return true
+      e.parking.push([x,y,a||0,elevation(x,y)])
+      return false
+     })
+     e.ready=data;prepare()
+    }
    }).catch(err=>{
     if(err.name!=='AbortError'){e.retry=performance.now()+15000;console.warn(e.key,err)}
    }).finally(()=>{running--;e.pending=null;run()})
@@ -193,7 +211,7 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
   const e=entries.find(o=>o.ready&&!o.retire&&(!online||o.parts))
   const center=uniforms.roadNearCenter?.value
   if(center&&update.dirty&&(!approach||landing)&&(now-(update.paintTime||0)>500||!e)){
-   center.set(Infinity,Infinity);update.paintTime=now;update.dirty=false
+   uniforms.roadRevision=(uniforms.roadRevision||0)+1;update.paintTime=now;update.dirty=false
   }
   // Keep the worker busy while spacing out GPU uploads during transit.
   if(!e||approach&&now-lastAttach<(online?(e.arrivalDistance<640?30:60):105))return
@@ -217,6 +235,8 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms){
    }
    e.parts=null
   }else buildChunk(e.key,group,attach)
+  if(e.parking?.length)fleet(e.parking,e.meshes)
+  e.parking=null
   e.spill=spills.slice(begin)
   e.progress=0;blend(e,.001)
   if(e.score<600)renderer.shadowMap.needsUpdate=true

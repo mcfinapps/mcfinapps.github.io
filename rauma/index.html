@@ -38,7 +38,7 @@ header h1{white-space:nowrap;line-height:1;text-align:center}header h1 span{disp
   const img=new Image()
   img.id='aerial';img.alt='';img.fetchPriority='high'
   img.style.cssText='position:fixed;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;transition:opacity .75s'
-  img.src='aerial.jpg?v=morning1'
+  img.src='aerial.jpg?v=winter1'
   document.body.append(img)
  }
 }
@@ -63,7 +63,13 @@ header h1{white-space:nowrap;line-height:1;text-align:center}header h1 span{disp
 </div><!-- advanced-render-controls --><div id="environment" hidden>
 <div hidden class="advanced-render-controls"><label for="styling">Scene styling<output id="styleAmount"></output></label>
 <input id="styling" type="range" min="0" max="100" step="5" value="100">
-</div><!-- advanced-render-controls --><label for="demo">Demo tour<input type="checkbox" id="demo"></label><label for="orbit">Slow camera orbit<input type="checkbox" id="orbit" checked></label><div hidden class="advanced-render-controls"><label for="haze">Distance haze</label><input id="haze" type="range" min="0" max="200" value="28">
+</div><!-- advanced-render-controls --><label for="demo">Demo tour<input type="checkbox" id="demo"></label><label for="motion">Motion</label><select id="motion">
+<option value="standard">Standard · 60 · off</option>
+<option value="smooth">Smooth FPV · 60 · 90°</option>
+<option value="cinema">Cinematic · 30 · 180°</option>
+<option value="plus">Cinematic Plus · 30 · 240°</option>
+</select><label for="acro">FPV · manual<input type="checkbox" id="acro"></label>
+<div id="sticks" hidden style="font-size:12px;line-height:1.55">W/S pitch · A/D roll<br>←/→ yaw · ↑/↓ throttle<br>Space reset · Esc exit<br><output id="flightSpeed"></output></div><label for="orbit">Slow camera orbit<input type="checkbox" id="orbit" checked></label><div hidden class="advanced-render-controls"><label for="haze">Distance haze</label><input id="haze" type="range" min="0" max="200" value="28">
 <label for="focus">Lens</label>
 <select id="focus"><option value="clear">All sharp</option><option value="distance" selected>Soften distance</option><option value="tiny">Tiny World</option></select>
 <div id="distanceSettings"><label for="softness">Soft distance<output id="softAmount"></output></label>
@@ -78,4 +84,4 @@ header h1{white-space:nowrap;line-height:1;text-align:center}header h1 span{disp
 <button id="live">Live Rauma · now</button><div id="status">Rauma · Finnish local time</div></div></details></details></aside>
 <div id="info" hidden></div>
 <footer><output id="perf">Building Rauma…</output><span>Left drag orbit · Right drag pan · Scroll zoom · WASD fly · Q/E height</span><div><a href="https://ryhti.syke.fi/en/front-page/services/instructions-for-using-open-interfaces-in-the-ryhti-system/">Syke Ryhti · addresses and buildings, adapted 2026</a> · Modified Copernicus Sentinel data 2025 · <a href="https://www.maanmittauslaitos.fi/en/maps-and-spatial-data/datasets-and-interfaces/product-descriptions/elevation-model-2-m">NLS Finland · Elevation Model 2 m, Topographic Database, Orthophoto and Laser Scanning 0.5 p, adapted 12/2026</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://open-meteo.com/">Open-Meteo</a></div></footer>
-<script src="links.js?v=vr6703abd6e14d9806"></script><script src="boot.js?v=vr6703abd6e14d9806"></script></body></html>
+<script src="links.js?v=vrfea145d6ec05758d"></script><script src="boot.js?v=vrfea145d6ec05758d"></script></body></html>

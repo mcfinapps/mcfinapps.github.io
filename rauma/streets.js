@@ -6,6 +6,10 @@
 const eastSigns=[]
 const eastIDs=new Set([128292992,128292962,128292926,128293041,128292959,128293042])
 const survey={
+ 320242178:[6.75,'c2b5ae','efeee9','4b5762',{}],
+ 128293054:[5.05,'dfc39f','995e44','66676a',{0:'p p p d0.7 p p p d0.7 p p',7:'d',6:'p d0.68'}],
+ // Luostarinkatu, seen from Prisma. Cool pale metal roof beside tiled apartment house.
+ 128525016:[6.65,'e6e5df','ededeb','bfc6c9',{}],
  128290059:[5.05,'e1c6a9','faf4de','bd3234',{}],
  128290082:[4.8,'e8c1ad','f6e8d6','aa4145',{}],
  // Eteläpitkäkatu. Trim and opening groups from the street, heights estimated.
@@ -39,7 +43,7 @@ const survey={
  128395700:[5.36,'dacdbb','956f58','6b6764',{0:'t t t b0.5 t t b0.5 t t t'}],
  128395721:[4.85,'dcaa59','f4ecdf','8c9196',{0:'f f f f f f'}],
  128395518:[3.75,'d7bc9a','956a4e','444445',{1:'u u u u'}],
- 128292985:[4.33,'d6bda1','eedbc5','674d3d',{2:'u u u b u u u u'}],
+ 128292985:[4.98,'e5d4b8','b19a82','965d48',{3:'t t t t b0.32 t t t b0.35 t0.72 d0.63 t0.72'}],
  128292999:[5.04,'9fb8ae','f8f3e7','494b51',{0:'m d0.5 m m d0.54 m m d0.5 m'}],
  // April 2024 side street views. u paired casements, l covered opening.
  128293004:[4.23,'dea74f','f1eee0','69594d',{5:'u u g1.45 u u'}],
@@ -107,10 +111,10 @@ const survey={
  128202614:[4.56,'e2dfd8','f9f6f1','6b6d6f',{5:'p d0.55 p t t'}],
  128202618:[7.55,'d9bb96','ede5d8','65544e',{4:'p p d0.6 p p p d0.6 p',5:'t t t t t t'}],
  128395763:[4.47,'dfcdb7','a26b55','aa5940',{0:'p p d0.52 p d0.52 p p p d0.52 p p'}],
- 128292924:[5.1,'d0ccce','88888c','48484e',{10:'f f f f f f d'}],
- 128293002:[4.9,'e4c695','583e30','544c45',{0:'m m d0.64 m m'}],
- 128292919:[5.57,'dca955','385275','575456',{9:'t t t d0.87 t t t b t t t d t t'}],
- 128190371:[4.7,'dbaa44','f8ecd9','414750',{9:'p p d0.5 p p b f f f f'}],
+ 128292924:[5.23,'e6e1d9','c3b9ab','57565a',{10:'t t t d0.76 t t t'}],
+ 128293002:[5.48,'e3c991','513e35','574f4d',{0:'m m b0.55 d0.56 m0.84 m0.84 m',5:'b'}],
+ 128292919:[5.72,'dba443','374f66','626368',{9:'t t t d0.8 t t t b0.48 t t t d0.8 t t'}],
+ 128190371:[5.4,'e7c283','f3f0e5','606265',{9:'p p p d0.65 p p p d0.65 p p0.78 p0.78',0:'a d0.65 a'}],
  128246386:[4.8,'e5c4ba','aab3c0','79787b',{0:'f f f',3:'f f f'}],
  128292918:[4.9,'e6ce9d','94795b','43474d',{2:'m m d0.62 m d0.62 m'}],
  128292917:[4.84,'b24d38','e9e5d7','464850',{0:'p d0.55 p p',1:'d',2:'f p1.85 f f p1.85 f'}],
@@ -140,7 +144,6 @@ function observedBlock(A,B,h){
  if(wayID===128190393&&!horizontal)return rear('b')
  if(wayID===128190393&&dx>18)return rear('f b d f f')
  if(wayID===128395449&&dx>24)return rear('b f d b t t')
- if(wayID===128293054&&dx>30)return rear('b t t d s b f b')
  if(wayID===326748333&&dx<-19)return rear('f d b b s')
  if(wayID===128190406&&h<6){
   if(dx<-10)return rear('b f d b s')
@@ -194,8 +197,13 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
   face(col,P(l,z+H,.03),P(r,z+H,.03),P(r,z+H,o),P(l,z+H,o))
   for(let a of [l,r])face(col,P(a,z,.03),P(a,z,o),P(a,z+H,o),P(a,z+H,.03))
  }
- strip(w/2,.47,w,h-.47,paint,0,id===128246382||id===128292986?12:h>6?9:10)
- strip(w/2,0,w,.47,foundation(),0,11)
+ // Kauppakatu, west to east. Dimensions estimated from the April street views.
+ const nurmi=decorated&&id===128293054, salon=decorated&&id===128293002
+ const blue=decorated&&id===128292919, linen=decorated&&id===128292985
+ const tex=decorated&&id===128190371
+ const base=salon?.96:linen?.73:nurmi?.38:.47
+ strip(w/2,base,w,h-base,paint,0,id===320242178?0:id===128246382||id===128292986?12:h>6?9:10)
+ strip(w/2,0,w,base,salon||linen||nurmi?'918b82':foundation(),0,11)
  strip(w/2,h-.19,w,.19,trim,.045)
  if(id===128290093&&w>15||id===128246419&&w>30||id===128202599&&w>14){
   strip(w/2,h-.91,w,.1,trim,.08)
@@ -205,9 +213,57 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
   for(const z of [.92,h-1])strip(w/2,z,w,.12,trim,.17)
   for(const x of [w*.25,w*.5,w*.75])strip(x,.44,.17,h-.44,trim,.165)
  }
+ if(nurmi||salon||linen||blue||tex){
+  raised(w/2,base,w,.105,trim,.061)
+  if(!linen)raised(w/2,h-.99,w,.12,trim,.132)
+  if(nurmi){
+   strip(w/2,h-.87,w,.68,'a7694b',.025,12)
+   strip(w/2,base+.11,w,.88,paint,.02,12)
+   raised(w/2,1.35,w,.085,trim,.049)
+   if(layout==='d'){
+    // Lettered box over the diagonal entrance
+    raised(w/2,h+.12,2.52,1.03,trim,.19)
+    strip(w/2,h+.24,2.28,.78,'e2c89d',.203)
+    raised(w/2,h+1.12,2.73,.11,'724331',.21)
+    const strokes=[
+     [[0,0,0,1,1,0,1,1]],[[0,1,0,0,1,0,1,1]],[[0,0,0,1,1,1,1,.54,0,.54,1,0]],
+     [[0,0,0,1,.5,.5,1,1,1,0]],[[.5,0,.5,1]]
+    ]
+    strokes.forEach((lines,j)=>{
+     for(const path of lines)for(let k=2;k<path.length;k+=2){
+      const x=w/2-1+j*.43,z=h+.38
+      const u=path[k-2]*.306,v=path[k-1]*.51,dx=path[k]*.306-u,dy=path[k+1]*.51-v
+      const d=.038/hypot(dx,dy)
+      const mark=(a,b)=>P(x+u+a*dx-b*dy,z+v+a*dy+b*dx,.228+j*.0001+k*.0006)
+      face('433e40',mark(-d,-d),mark(1+d,-d),mark(1+d,d),mark(-d,d))
+     }
+    })
+   }
+  }
+  if(tex){
+   for(const a of [.28,w-.28]){
+    strip(a,base,.56,h-base-.18,trim,.18)
+    for(let j=1;j<11;j++)strip(a,base+j*.39,.56,.019,'b5aea2',.187)
+   }
+   if(w<16){
+    raised(w/2,3.54,2.52,.62,'843343',.21)
+    for(let j=-4;j<=4;j++)strip(w/2+j*.226,3.74,.116,.22,ivory,.222)
+   }
+  }
+  if(tex||blue){
+   strip(w/2,h-.84,w,.63,tex?'e1dcd2':paint,.023)
+   const n=Math.round(w/(tex?1.32:1.75))
+   for(let j=0;j<n;j++){
+    const x=(j+.5)*w/n
+    strip(x,h-.76,.83,.47,tex?'d1af7b':'ede4cf',.048)
+    strip(x,h-.702,.715,.36,j%4===2?'515154':tex?'f2eee3':paint,.064)
+    raised(x-.55,h-.805,.105,.62,trim,.215)
+   }
+  }
+ }
  if(id===128292919&&w>35){
-  strip(w/2,1.08,w,.16,trim,.24)
-  strip(w/2,h-.88,w,.13,trim,.18)
+  strip(w/2,1.08,w,.16,trim,.058)
+
   const mid=w*.53
   for(const s of [-1,1]){
    const x=mid+3.45*s
@@ -221,7 +277,7 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
  }
  if(w<1.3)return
  for(let x of [.09,w-.09])strip(x,.44,.17,h-.5,trim,.056)
- if(decorated){
+ if(decorated&&!blue&&!tex&&!nurmi&&!salon){
   strip(w/2,h-.87,w,.085,trim,.065)
   if(id===128293052){
    strip(w*.29,.47,w*.58,h-.67,'dba755',.015,10)
@@ -248,9 +304,11 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
    if(id===128293004)strip(x,.06,.05,h-1.03,trim,.093)
    continue
   }
-  const W=Math.min(span*(store?.89:.75),door?1.26:store?4.7:small?1.06:type==='f'?1.68:1.41)
-  const bottom=door?.1:store?.59:small?1.33:1.03
-  const top=Math.min(h-(decorated?1.16:.85),door?3.05:store?3.35:small?2.45:3.18)
+  const W=door?(nurmi?1.22:tex?1.04:1.24):
+   nurmi?Math.min(1.95,span*.7):salon?Math.min(3.26,span*.89):tex?Math.min(2.08,span*.7):linen?1.39:blue?1.53:
+   Math.min(span*(store?.89:.75),door?1.26:store?4.7:small?1.06:type==='f'?1.68:1.41)
+  const bottom=door?(salon?.36:.16):salon?1.09:blue?1.29:linen?1.21:nurmi?.79:tex?.69:store?.59:small?1.33:1.03
+  const top=nurmi?3.46:salon?(door?3.09:3.88):blue?(door?3.26:3.73):linen?3.54:tex?(door?2.91:3.67):Math.min(h-(decorated?1.16:.85),door?3.05:store?3.35:small?2.45:3.18)
   if(id===128395700&&!door){
    strip(x,1.0,span,.13,trim,.07)
    for(let j of [-1,1])strip(x+j*(W*.5+.15),top-.23,.16,.44,trim,.21)
@@ -276,18 +334,49 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
   raised(x,top,W+.32,.125,trim,.19)
   raised(x,bottom-.12,W+.32,.12,trim,.22)
   strip(x,bottom,W,H,door?sash:type==='l'?'dcd7d0':'40505a',.087,door||type==='l'?0:1)
-  if(id===128190371&&store){
-   strip(x,bottom+.08,W-.12,H-.16,'922e38',.12)
-   strip(x,bottom+H*.7,W,.08,trim,.15)
+  if(tex&&store){
+   strip(x,bottom+.02,W,.165,'903440',.132)
+   strip(x,top-.77,W,.06,trim,.147)
+   strip(x,top+.018,W+.14,.13,'8f3240',.212)
+  }
+  if(nurmi||salon||linen||blue){
+   if(i>0&&(!linen||i%3===0&&i<9))raised(x-span/2,base,.145,h-base-.17,trim,.15)
+   if(nurmi||blue||salon){
+    raised(x,top+.155,W+.54,.11,trim,.264)
+    for(let j=-3;j<=3;j++)strip(x+j*W/7,top+.029,.062,.117,blue?ivory:trim,.208)
+   }
+   if(nurmi)strip(x,door?2.62:1.43,W,.098,trim,.17)
+   if(blue&&!door){
+    for(const side of [-1,1]){
+     const a=x+side*.37
+     face(trim,P(a-.34,.89,.091),P(a,.57,.091),P(a+.34,.89,.091),P(a,1.2,.091))
+     face(paint,P(a-.23,.89,.106),P(a,.68,.106),P(a+.23,.89,.106),P(a,1.1,.106))
+     strip(a,.84,.105,.105,ivory,.123)
+    }
+   }
+   if(linen&&door){
+    for(let j=0;j<8;j++){
+     const v=k=>[x+(k-4)*.26,3.35+.32*Math.sin(pi*k/8)]
+     face('564e48',P(...v(j),.25),P(...v(j+1),.25),P(...v(j+1),1.05),P(...v(j),1.05),2)
+    }
+   }
   }
   if(id===128246386&&!door){
    for(const s of [-1,1])face(trim,P(l,top-.3+s*.27,.17),P(r,top-.3-s*.27,.17),P(r,top-.24-s*.27,.17),P(l,top-.24+s*.27,.17))
   }
   if(door){
+   if(nurmi||salon||linen||blue||tex){
+    const steps=salon?2:1
+    for(let j=0;j<steps;j++){
+     const z=(j+1)*bottom/steps,d=.68-j*.27
+     strip(x,z-bottom/steps-.04,W+.44,bottom/steps+.04,'878078',d)
+     face('a69e92',P(l-.22,z,.04),P(r+.22,z,.04),P(r+.22,z,d),P(l-.22,z,d))
+    }
+   }
    strip(x,bottom+.86,W*.77,H-.99,'334450',.105,1)
    strip(x,bottom+.11,W*.76,.61,'604435',.11)
    strip(x+W*.31,bottom+.8,.055,.25,'d8b073',.136)
-   face('978a7f',P(l-.2,.12,.02),P(l-.2,.12,.54),P(r+.2,.12,.54),P(r+.2,.12,.02))
+   if(!(nurmi||salon||linen||blue||tex))face('978a7f',P(l-.2,.12,.02),P(l-.2,.12,.54),P(r+.2,.12,.54),P(r+.2,.12,.02))
   }else if(type==='u'){
    strip(x,bottom,.065,H,sash,.129)
   }else if(type==='r'){
@@ -318,7 +407,7 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
   if(wayID===128292933&&type==='a'&&W>3)strip(x,bottom,.10,H,trim,.15)
   if(wayID===128293049&&store)strip(x,bottom+.77*H,W,.085,sash,.15)
   if(type==='a'||(id===128190377&&store)){
-   const canvas=wayID===128292933?'483735':[128202626,128395804,128395728].includes(id)?'393944':id===128292921?'b05b39':id===128190377?'707984':'eee2c9'
+   const canvas=tex?'903440':wayID===128292933?'483735':[128202626,128395804,128395728].includes(id)?'393944':id===128292921?'b05b39':id===128190377?'707984':'eee2c9'
    face(canvas,P(l-.1,top+.13,.14),P(r+.1,top+.13,.14),P(r+.1,top-.48,1.08),P(l-.1,top-.48,1.08))
    strip(x,top-.6,W+.2,.13,canvas,1.08)
    if(id===326748329)for(let j=0;j<18;j+=2){
@@ -326,7 +415,7 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
     face('a4a4a6',P(u,top+.14,.14),P(v,top+.14,.14),P(v,top-.47,1.08),P(u,top-.47,1.08))
    }
   }
-  if(wayID!==128190373&&wayID!==128292933&&id!==128246382&&decorated&&h<6&&span>1.45&&(!store||i%2===0||type==='m')){
+  if(!blue&&!tex&&!nurmi&&wayID!==128190373&&wayID!==128292933&&id!==128246382&&decorated&&h<6&&span>1.45&&(!store||i%2===0||type==='m')){
    const width=Math.min(W*.66,1.08)
    strip(x,h-.69,width+.14,.45,trim,.07)
    strip(x,h-.625,width,.31,'4b5357',.085,1)
@@ -368,6 +457,7 @@ function joinedRoof(id,h,col,trim){
  }
 }
 function generic(id,t,poly){
+ if(id===123835611)return districtBlock(id,t,poly)
  const spec=survey[id]
  const h=spec?.[0]??(3.25*Math.max(1,Math.floor(storeyData[id]?.[0]||Number(t['building:levels'])||1))+.9)
  const c=spec?.[1]||({yellow:'e0b66b',gold:'dea553',red:'a24d3a',azure:'afc6d5'})[t['building:colour']]||['d6a461','e4c890','a55241','c5c6aa','e3dac6','ce9f88','b1c2c3'][id%7]
@@ -476,7 +566,22 @@ function generic(id,t,poly){
    }
    layout=list.join(' ')
   }
-  streetWall(a,b,h,c,trim,layout,id===128190386||id===128292919?ivory:trim,!!spec?.[4][i],id)
+  streetWall(a,b,h,c,trim,layout,id===128190386||id===128292919||id===128292985?ivory:trim,!!spec?.[4][i],id)
+ }
+ // Courtyard doors span only the gaps between the mapped corners.
+ if(id===128292919||id===128293002){
+  const ornate=id===128292919
+  const a=ornate?[162,-54.07]:[118.62,-50.82],b=ornate?[158.44,-53.91]:[114.03,-49.5]
+  const w=hypot(a[0]-b[0],a[1]-b[1]),H=ornate?3.58:3.1
+  point=frame(...a,Math.atan2(b[1]-a[1],b[0]-a[0])/rad)
+  solid(w/2,.12,0,w,.17,H,c)
+  for(const x of [.13,w/2,w-.13])solid(x,0,0,.18,.15,H+.16,trim)
+  for(const z of [.16,1.14,2.24,H-.24,H])solid(w/2,0,z,w,.16,.12,trim)
+  solid(w/2,.07,H+.14,w+.1,.57,.11,ornate?trim:'884735')
+  if(ornate){
+   for(let j=1;j<16;j++)solid(j*w/16,-.09,H-.18,.092,.04,.14,ivory)
+   for(const x of [.14,w/2,w-.14])solid(x,-.01,H+.23,.21,.23,.33,trim)
+  }
  }
  if(id===128395569){
   // West gable and slatted courtyard gate, aligned with the surveyed end wall.
@@ -697,9 +802,15 @@ function hospitalBlock(){
 
 function districtBlock(id,t,poly){
  if(id===115969567)return hospitalBlock()
+ // Pohjankatu roundabout pair and the stepped red roof opposite Prisma.
+ const tower=id===128525077,brick=tower||id===128525021
+ const wing=id===115969582, longHouse=id===115969585
+ const yellow=id===128525067
+ const court=id===123835607||id===123835611
+ const corner=id===292870809
  const mall=id===36873995
- const floors=id===326748335?7:storeyData[id]?.[0]||Number(t['building:levels'])||(mall?1:id===36874015?2:t.building==='apartments'?3:2)
- const pitch=mall?5.4:3.05
+ const floors=court?(id===123835607?4:3):corner?2:brick?4:wing?2:longHouse?3:id===326748335?7:storeyData[id]?.[0]||Number(t['building:levels'])||(mall?1:id===36874015?2:t.building==='apartments'?3:2)
+ const pitch=court?2.89:corner?3.54:brick?2.85:longHouse?3.32:wing?2.68:yellow?2.57:mall?5.4:3.05
  const h=floors*pitch+.55
  const loops=[poly,...(t.holes||[])].map((p,j)=>{
   let v=p.map(a=>new T.Vector2(...a))
@@ -710,6 +821,69 @@ function districtBlock(id,t,poly){
   if(len<.02)return
   const P=frame(a.x,a.y,Math.atan2(b.y-a.y,b.x-a.x)/rad)
   const panel=(l,r,z,Z,col,d=0,k=0)=>face(col,P(l,-d,z),P(r,-d,z),P(r,-d,Z),P(l,-d,Z),k)
+  if(brick){
+   const end=tower?Math.abs(a.x-b.x)>Math.abs(a.y-b.y):Math.abs(a.x-b.x)<Math.abs(a.y-b.y)
+
+   panel(0,len,0,.49,'77706b',0,11);panel(0,len,.49,h,'995441',0,0)
+   if(tower){
+    panel(0,len,0,pitch,'756359',.04)
+    if(a.y<90&&b.y<90)for(let j=0;j<5;j++)panel(j*len/5+.1,(j+1)*len/5-.1,.39,2.52,'35484e',.09,1)
+   }
+   for(let f=tower?1:0;f<4;f++){
+    const z=.49+f*pitch
+    if(end){
+     if(tower)panel(len*.43,len*.56,z,z+1.57,'718086',.06,1)
+    }else{
+     const n=tower?10:7
+     panel(0,len,z-.42,z+pitch-.44,'e7e5df',.08)
+     for(let j=0;j<n;j++){
+      const u=len*(j+.5)/n
+      panel(u-1.09,u+1.09,z+.44,z+pitch-.45,'4a5860',.11,1)
+      panel(u+.96,u+1.27,z+.44,z+pitch-.45,'b16b59',.13)
+     }
+    }
+   }
+   panel(0,len,h-.18,h,'47484a',.16)
+   return
+  }
+  if(longHouse||wing||yellow){
+   panel(0,len,.56,h,yellow?'dfbc7d':'e6e3d9',0,0)
+   panel(0,len,0,.56,'777571',0,11)
+   if(len<5)return
+   if(longHouse&&Math.max(a.y,b.y)<265){
+    panel(1,len*.52,.6,h-.25,'3b4e56',.12,1)
+    for(let f=1;f<floors;f++)panel(1,len*.52,f*pitch,f*pitch+.1,'adadac',.16)
+    for(let f=0;f<floors;f++)panel(len*.61,len*.81,1+pitch*f,2.66+pitch*f,'54616a',.06,1)
+    return
+   }
+   const n=Math.max(1,Math.round(len/3.45))
+   for(let f=0;f<floors;f++)for(let j=0;j<n;j++){
+    const u=(j+.5)*len/n,z=1+f*pitch
+    panel(u-.88,u+.88,z,z+1.42,'eae8df',.055)
+    panel(u-.79,u+.79,z+.08,z+1.35,'52606b',.08,1)
+   }
+   return
+  }
+  if(court||corner){
+   panel(0,len,0,.54,'797776',0,11)
+   panel(0,len,.54,h,court?'994f3d':'c5ad93')
+   if(court&&((id===123835607&&i===2)||(id===123835611&&i===4)))return
+   if(court&&len<14){
+    if(id===123835607&&Math.max(a.y,b.y)>-449){
+     panel(.4,3.6,.68,h-.12,'f1efea',.08)
+     for(let j=0;j<floors;j++)panel(.45,3.55,1.58+j*pitch,2.96+j*pitch,'454956',.14,1)
+    }
+    return
+   }
+   const n=corner?(len>14?5:1):6
+   if(court&&id===123835607&&len>21)panel(len*.43,len*.57,.56,h,'315d7e',.08)
+   for(let f=0;f<floors;f++)for(let j=0;j<n;j++){
+    const u=(j+.5)*len/n,z=1.18+f*pitch
+    panel(u-.88,u+.88,z,z+1.48,'ede7da',.09)
+    panel(u-.77,u+.77,z+.1,z+1.38,'515d66',.13,1)
+   }
+   return
+  }
   const stripBlock=id===326748338, stairBlock=id===326748335
   if(stripBlock||stairBlock){
    panel(0,len,-.3,h,stripBlock?'e4e3df':'eae6e1',0,9)
@@ -757,7 +931,7 @@ function districtBlock(id,t,poly){
    return
   }
   panel(0,len,0,.49,'77706b',0,11)
-  panel(0,len,.49,h,id===499358935?'bea593':id===36874015?'e2ded1':mall?'966748':'cecac5',0,9)
+  panel(0,len,.49,h,id===128525066?'d2cec5':id===499358935?'bea593':id===36874015?'e2ded1':mall?'966748':'cecac5',0,9)
   panel(0,len,h-.2,h,'4a4847',.023)
   if(id===36874015&&((a.x<-315&&b.x<-315&&a.y>-40&&b.y>-40)||(a.y>-18&&b.y>-18))){
    panel(0,len,3.05,3.68,'e7e2db',.18)
@@ -767,6 +941,22 @@ function districtBlock(id,t,poly){
    panel(0,len,4.14,4.21,'a2aaaa',.12)
   }
   if(len<2.1)return
+  if(id===128525066 && len>24 && a.x>b.x){
+   for(const u of [len*.31,len*.69]){
+    for(const z of [.68,3.73]){
+     panel(u-1.08,u+1.08,z,z+2.42,'40505a',.11,1)
+     point=P
+     solid(u,-.76,z,2.52,1.52,.16,'bcb8ab')
+     solid(u,-1.47,z+.16,2.49,.08,.91,'99816d')
+     for(const side of [-1,1])solid(u+side*1.21,-.74,z+.16,.08,1.36,.91,'988779')
+    }
+   }
+   for(const f of [0,1])for(const x of [.1,.2,.425,.575,.8,.9]){
+    const u=len*x,z=1.2+pitch*f
+    panel(u-.76,u+.76,z,z+1.53,'576371',.075,1)
+   }
+   return
+  }
   const n=Math.max(1,Math.round(len/(mall?4.6:3.25))),w=len/n
   for(let f=0;f<floors;f++){
    if(f&&id===36874015&&(a.x>-280||a.y>-40&&b.y>-40))continue
@@ -800,8 +990,30 @@ function districtBlock(id,t,poly){
   for(const x of [6,17,28,40,52,59])solid(x,-6,h,.85,1.22,.65,'888785')
   for(const x of [8,24,40])face('ba726a',point(x,-39,.07),point(x+13,-39,.07),point(x+13,-31,.07),point(x,-31,.07))
  }
+ if(corner){joinedRoof(id,h,'ad503b','e9e1d7');return}
+ if(yellow||longHouse||wing){
+  joinedRoof(id,h,yellow?'333b45':'a64130','ece6db')
+  return
+ }
+ if(brick){
+  point=frame(tower?489:471,tower?100:127,-7.2)
+  for(const d of [-1,1]){
+   solid(tower?0:d*4,tower?d*7:0,h,1.9,1.9,.87,'797b7c')
+   solid(tower?0:d*4,tower?d*7:0,h+.87,2,2,.14,'b4b6b5')
+  }
+ }
+ if(id===128525066){
+  const [a,b,c,d]=poly.map(p=>[...p,h])
+  const ridge=(p,q)=>[(p[0]+q[0])/2,(p[1]+q[1])/2,h+3.45]
+  const l=ridge(a,d),r=ridge(b,c)
+  face('a3503c',a,l,r,b,2)
+  face('a3503c',d,c,r,l,2)
+  face('d2cec5',a,d,l)
+  face('d2cec5',c,b,r)
+  return
+ }
  const xyz=loops.flat().map(v=>[v.x,v.y,h])
- for(let [a,b,c] of T.ShapeUtils.triangulateShape(loops[0],loops.slice(1)))face(id===124862967?'333a3e':id===499358935?'8997a4':id===36874015?'948f8c':'686b6b',xyz[a],xyz[b],xyz[c],null,2)
+ for(let [a,b,c] of T.ShapeUtils.triangulateShape(loops[0],loops.slice(1)))face(brick?'434548':id===124862967?'333a3e':id===499358935?'8997a4':id===36874015?'948f8c':'686b6b',xyz[a],xyz[b],xyz[c],null,2)
 }
 function chapel(){
  const P=point=frame(441.25,-287.08,-16.72)
@@ -1050,9 +1262,16 @@ function eastFront(id,A,B,h,paint,trim,layout){
 
 // Kauppakatu at Savila. The municipal storey count applies to the back slab.
 function amarillo(p){
- const seam=[-229.68,20.2]
- districtBlock(499358935,{},[...p.slice(0,9),[-252.72,19.65],seam,...p.slice(12)])
- const south=[p[10],p[11],seam,[-252.72,19.65]]
+ // Cut both wings along a shared line just south of the courtyard return.
+ // The former seam crossed the inner wall and triangulated across the void.
+ const [x,y]=p[6],slope=(p[11][1]-p[10][1])/(p[11][0]-p[10][0])
+ function cut([ax,ay],[bx,by]){
+  const t=(y-1+slope*(ax-x)-ay)/(by-ay-slope*(bx-ax))
+  return [ax+t*(bx-ax),ay+t*(by-ay)]
+ }
+ const west=cut(p[8],p[9]),east=cut(p[11],p[12])
+ districtBlock(499358935,{},[...p.slice(0,9),west,east,...p.slice(12)])
+ const south=[p[10],p[11],east,west]
  const P=frame(...p[10],-7.5)
  for(let i=0;i<4;i++){
   const a=south[i],b=south[(i+1)%4]
