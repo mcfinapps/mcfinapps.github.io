@@ -101,6 +101,10 @@ function roadPaths(){
    }
    continue
   }
+  // Otanlahti sand-filled pesäpallo surfaces on either side of the stand.
+  if(t==='pitch'&&y0>690&&y1<835&&x0>-1630&&x1<-1480){
+   paint(1,x0<-1600?'#ceb594':'#cfab8d');continue
+  }
   if(colors[t]){paint(t==='fairway'||t==='track'?0:1,colors[t]);continue}
   if(t==='rail'){paint(2,'#746a60',3.3);continue}
   if(t.highway==='trunk_link'&&x0>1000&&x1<1400&&y0>285&&y1<630)t.vt8loop=true

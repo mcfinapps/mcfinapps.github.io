@@ -79,7 +79,7 @@ function extendLandscape(image,add){
  }
 }
 
-// Only grow the outer tree groups around the camera. The distant canopy is in the albedo.
+// Retain a coarse outer canopy across the full border. Refine near the eye.
 function fringeForest(scene,material,stands){
  // Keep inferred crowns away from the newly indexed sites.
  const occupied=new Map()
@@ -95,10 +95,23 @@ function fringeForest(scene,material,stands){
  // One indexed canopy per tile. The same world samples meet at every tile edge.
  const cells=new Map()
  let last=-Infinity,queue=[]
- function grow(x,y){
+ // Interpolate stable stand colours in world space across all tile seams.
+ function standNoise(x,y){
+  const u=Math.floor(x),v=Math.floor(y),f=x-u,g=y-v
+  const hash=(a,b)=>{
+   let r=Math.imul(a,1597334677)^Math.imul(b,3812015801)
+   r=Math.imul(r^(r>>>16),0x7feb352d)
+   return ((r^(r>>>15))>>>0)/4294967296
+  }
+  const row=b=>T.MathUtils.lerp(hash(u,b),hash(u+1,b),f*f*(3-2*f))
+  return T.MathUtils.lerp(row(v),row(v+1),g*g*(3-2*g))
+ }
+ function grow(x,y,fine){
+  const depth=Math.max(-4900-x-400,x-4100,-2400-y-400,y-2800)
+  const n=depth<450?(fine?80:40):20,step=400/n,stride=n+1
   const pos=[],rgb=[],ao=[],ix=[],active=[]
-  for(let j=0;j<=40;j++)for(let i=0;i<=40;i++){
-   const u=x+i*10,v=y+j*10
+  for(let j=0;j<=n;j++)for(let i=0;i<=n;i++){
+   const u=x+i*step,v=y+j*step
    const gap=Math.max(-4900-u,u-4100,-2400-v,v-2800)
    const a=(u+10000)/20,b=(v+7600)/20
    const k=4*(Math.floor(a)+951*Math.floor(b))
@@ -107,33 +120,46 @@ function fringeForest(scene,material,stands){
    const nearby=occupied.get(Math.floor(u/40)+','+Math.floor(v/40))
    const valid=gap>=0&&gap<1650&&u>=-6900&&sample(2)<32&&
      !nearby?.some(([cx,cy,w,d])=>Math.abs(u-cx)<w&&Math.abs(v-cy)<d)
-   const shade=(sin(u*.022+v*.011)+cos(v*.032-u*.014))*.25+.5
-   const noise=Math.sin(u*12.23+v*3.93)*4321.22,r=noise-Math.floor(noise)
-   const cover=valid?T.MathUtils.smoothstep(sample(1)/255,.21,.76):0
-   const fade=1-T.MathUtils.smoothstep(gap,900,1650)
-   let h=cover*fade*(6.8+6*r+2*shade)
-   if(valid&&gap<160&&stands){
-    // Continue the nearest 5 m border samples outwards, with a meandering blend.
-    const blend=T.MathUtils.smoothstep(gap,16+48*shade,89+64*shade)
-    const X=Math.round((Math.min(4100,Math.max(-4900,u))+4900)/5)
-    const Y=Math.round((Math.min(2800,Math.max(-2400,v))+2400)/5)
-    const inward=X===0?1:X===1800?-1:Y===0?1801:-1801
-    const ix=Y*1801+X
-    const edge=(.52*stands[ix]+.31*stands[ix+inward]+.17*stands[ix+2*inward])/16
-    h=T.MathUtils.lerp(Math.min(edge*(.69+.38*r),cover*16),h,blend)
+   const r=standNoise(u/4.7,v/4.7),patch=standNoise(u/46,v/46)
+   const shade=standNoise(u/19,v/19)
+   const cover=valid?T.MathUtils.smoothstep(sample(1)/255,.29,.88):0
+   const fade=1-T.MathUtils.smoothstep(gap+370*(standNoise(u/168,v/168)-.5)+275*(patch-.5),470,1500)
+   // Continue openings through the join. Warp the sampling point as the
+   // survey loses influence so roads and clearings don't mirror the city.
+   let density=T.MathUtils.smoothstep(.57*patch+.3*shade+.13*r,.24,.52)
+   if(valid&&gap<420&&stands){
+    const t=T.MathUtils.smoothstep(gap,0,180)
+    const reflect=(a,limit)=>Math.min(limit,Math.max(0,a<0?-a:a>limit?2*limit-a:a))
+    const x=reflect(Math.round((u+4900+(shade-.5)*t*54)/5),1800)
+    const y=reflect(Math.round((v+2400+(patch-.5)*t*54)/5),1040)
+    const h=stands[y*1801+x]/16
+    density=T.MathUtils.lerp(Math.min(1,h/8),density,T.MathUtils.smoothstep(gap,12+patch*52,170+patch*245))
    }
+   const h=cover*fade*density*(4.4+10*r+2*shade)
    active.push(h>.65)
    pos.push(u,v,hinterland(u,v)+(h>.65?h:-1.1))
-   const tone=(.75+.43*r)*(.69+.31*cover)
-   rgb.push((.029+.116*shade)*tone,(.092+.125*shade)*tone,(.051+.024*shade)*tone)
-   ao.push(Math.round(148+100*cover))
+   const tone=(.64+.57*r)*(.64+.36*Math.min(1,h/8))
+   const tint=shade<.3?[.037,.109,.045]:shade>.68?[.156,.264,.058]:patch>.5?[.075,.154,.058]:[.088,.167,.043]
+   const contrast=T.MathUtils.smoothstep(fade,0,1)
+   rgb.push(...tint.map((c,i)=>T.MathUtils.lerp([.085,.146,.054][i],c*tone,contrast)))
+   ao.push(Math.round(139+110*Math.min(1,h/9)))
    if(i&&j){
-    const t=j*41+i
-    if(active[t]||active[t-1]||active[t-41]||active[t-42])
-     ix.push(t-42,t-41,t,t-42,t,t-1)
+    const t=j*stride+i
+    if(active[t]||active[t-1]||active[t-stride]||active[t-stride-1])
+     ix.push(t-stride-1,t-stride,t,t-stride-1,t,t-1)
    }
   }
   if(!ix.length)return null
+  // The perimeter shared with the distant ring has 20 m samples.
+  // Interpolate intermediate heights even at a 4:1 resolution change.
+  if(n>20)for(let k=1;k<n;k++){
+   for(const [t,d] of [[k,1],[n*stride+k,1],[k*stride,stride],[k*stride+n,stride]]){
+    const u=pos[t*3],v=pos[t*3+1]
+    const scale=Math.max(-4900-u,u-4100,-2400-v,v-2800)>=450?n/20:n/40
+    const f=k%scale
+    if(f)pos[t*3+2]=T.MathUtils.lerp(pos[(t-d*f)*3+2],pos[(t+d*(scale-f))*3+2],f/scale)
+   }
+  }
   const g=new T.BufferGeometry()
   g.setIndex(ix)
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
@@ -146,24 +172,31 @@ function fringeForest(scene,material,stands){
   scene.add(mesh)
   return mesh
  }
+ for(let x=-7200;x<6000;x+=400)for(let y=-4400;y<4800;y+=400){
+  if(x>=-4900&&x+400<=4100&&y>=-2400&&y+400<=2800)continue
+  if(Math.max(-4900-x-400,x-4100,-2400-y-400,y-2800)>=1650)continue
+  cells.set(x+','+y,{x,y})
+ }
  return (cam,now)=>{
   if(now-last>250){
    last=now;queue=[]
-   for(const [id,o] of cells)if(hypot(o.x+200-cam.x,o.y+200-cam.y)>2500){
-    if(o.mesh){scene.remove(o.mesh);o.mesh.geometry.dispose()}
-    cells.delete(id)
+   for(const o of cells.values()){
+    const d=hypot(o.x+200-cam.x,o.y+200-cam.y)
+    const fine=d<(o.fine?2300:1750)&&Math.max(-4900-o.x-400,o.x-4100,-2400-o.y-400,o.y-2800)<450
+    if(o.fine===fine)continue
+    o.next=fine
+    o.priority=d+(o.fine===undefined?0:4500)
+    queue.push(o)
    }
-   for(let x=Math.floor(cam.x/400)*400-2000;x<cam.x+2000;x+=400)
-    for(let y=Math.floor(cam.y/400)*400-2000;y<cam.y+2000;y+=400){
-     if(x>=-4900&&x+400<=4100&&y>=-2400&&y+400<=2800)continue
-     const id=x+','+y,d=hypot(x+200-cam.x,y+200-cam.y)
-     if(d<1950&&!cells.has(id))queue.push({id,x,y,d})
-    }
-   queue.sort((a,b)=>a.d-b.d)
+   queue.sort((a,b)=>a.priority-b.priority)
   }
-  for(let j=0;j<2&&queue.length;j++){
-   const o=queue.shift()
-   o.mesh=grow(o.x,o.y);cells.set(o.id,o)
+  const until=performance.now()+1.5
+  for(let j=0;j<10&&queue.length;j++){
+   const o=queue.shift(),old=o.mesh
+   o.mesh=grow(o.x,o.y,o.next)
+   o.fine=o.next
+   if(old){scene.remove(old);old.geometry.dispose()}
+   if(performance.now()>until)break
   }
  }
 }

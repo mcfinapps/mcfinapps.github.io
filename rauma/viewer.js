@@ -249,8 +249,14 @@ mat.onBeforeCompile=s=>{
  if(abs(surface-14.)<.1){
   vec2 wideUV=(pos+vec2(10000.,7600.))/vec2(19000.,16000.);
   vec2 edge=abs(pos-vec2(-400.,200.))-vec2(4500.,2600.);
-  float outer=smoothstep(-230.,0.,max(edge.x,edge.y));
+  float boundary=max(edge.x,edge.y);
+  float outer=smoothstep(-235.,0.,boundary);
+  if(boundary<0.&&boundary> -440.){
+   float verge=frostNoise(pos*.012)*.65+frostNoise(pos*.035)*.35;
+   outer=smoothstep(-100.-335.*verge,0.,boundary);
+  }
   vec3 land=mix(mappedLand(pos,regionUV),texture2D(outerMap,wideUV).rgb,outer);
+  fieldWeight*=1.-outer;
   float vegetation=smoothstep(.005,.055,land.g-land.r);
   if(!satellite)land=mix(vec3(.29,.27,.25),vec3(.16,.27,.092),vegetation);
   diffuseColor.rgb=mix(land,vec3(.34,.18,.06),season*vegetation*.42*(1.-fieldWeight));
@@ -260,7 +266,7 @@ mat.onBeforeCompile=s=>{
   diffuseColor.rgb*=(1.+grainFade*(hash2(floor(pos*6.))-.5)*.11);
   float coast=texture2D(isles,wideUV).r;
   coast=max(coast,1.-smoothstep(-6970.,-6500.,pos.x+130.*sin(pos.y*.013)+80.*sin(pos.y*.025)));
-  float mask=mix(texture2D(sea,regionUV).r,coast,outer);
+  float mask=mix(texture2D(sea,regionUV).r,coast,smoothstep(-230.,0.,boundary));
   if(pos.x< -1930.&&pos.x> -2240.&&pos.y>780.&&pos.y<1100.){
    // Average across two metres on either side of the beach boundary.
    vec2 tap=vec2(1./4500.,1./2600.);
@@ -1103,7 +1109,11 @@ flakes.material.onBeforeCompile=s=>{
 flakes.frustumCulled=false;scene.add(flakes)
 const target=new T.Vector3(),clamp=T.MathUtils.clamp
 let yaw,pitch,distance
+const wideBlocks=new Set(['Karjalankadun kerrostalot','Syväraumankadun kerrostalot'])
 const presets={
+ 'Karjalankadun kerrostalot':[-670,505,elevation(-670,505)+9,-18,14,205],
+ 'Syväraumankadun kerrostalot':[-1158,781,elevation(-1158,781)+10,115,14,252],
+ 'Kiikartorni':[-2145.1,1264.8,9,-126,14,76],
  ...bridgeViews,...neighbourhoods,
  'Northern sky':[0,78,176,0,-55,178],
  'Archipelago':[-5120,1030,0,66,21,1330],
@@ -1229,7 +1239,14 @@ const visited=['Tori']
 let demoStops=0
 let lastStreet=0,sinceStreet=0,routeGoal=null
 let flight=null,remaining=0,bag=[]
+let seasonal=null
+function stopSeason(){
+ if(!seasonal)return
+ seasonal.button.setAttribute('aria-pressed','false')
+ seasonal=null
+}
 function endDemo(){
+ stopSeason()
  if(!demo.checked&&!flight)return
  if(shot?.street){
   pitch=Math.asin(sin(pitch))
@@ -1286,6 +1303,11 @@ const profiles={
 const recent=[]
 function plan(name,opening=false){
  const [x,y,z,a,b,d]=presets[name], [floor,list]=profiles[name]||[41,/silta|kanal|lahti|meri|saari|harbour/i.test(name)?waterfront:d>145?openShots:streetShots]
+ if(wideBlocks.has(name)){
+  const dir=Math.random()<.5?1:-1
+  return {name,kind:'wideOrbit',skyline:false,dir,x,y,z,a:a*rad-dir*.54,
+   r:d*cos(b*rad),h:d*sin(b*rad),turn:dir*rad*62,out:0,up:0,tilt:0,travel:0,side:0}
+ }
  const early=demoStops<10
  const options=list.split(' ').filter(k=>!recent.includes(k)&&(!early||!['tiltUp','tiltDown'].includes(k)))
  const kind=opening?'establish':options[Math.floor(Math.random()*options.length)]
@@ -1488,6 +1510,10 @@ function corridorRun(s,from,to,rail,low=false,divert=false){
  if(typeof regionalLines==='undefined')return false
  if(!corridors){
   corridors=[]
+  // Join both sides of the mapped split south of the roundabout.
+  const startAt=(x,y)=>regionalLines.find(([t,p])=>t.highway==='secondary'&&!t.junction&&p[0]?.[0]===x&&p[0][1]===y)?.[1]
+  const north=startAt(-1357.4,938.8),south=startAt(-1164.6,784.1)
+  if(north&&south)corridors.push({rail:false,local:true,syva:true,points:north.concat(south.slice(1))})
   for(const [tags,line] of regionalLines){
    const local=['residential','unclassified','living_street'].includes(tags.highway)
    if(tags.tunnel||(!local&&tags!=='rail'&&!['primary','trunk','secondary','tertiary'].includes(tags.highway)))continue
@@ -1514,7 +1540,7 @@ function corridorRun(s,from,to,rail,low=false,divert=false){
   const direct=hypot(to[0]-from.x,to[1]-from.y),length=hypot(u-x,v-y)
   if(approach>620||length>690||next<140)continue
   if(!divert&&(next>direct-180||dot<-.22*next*length))continue
-  options.push({p,c,cost:approach+next*.58+Math.random()*310})
+  options.push({p,c,cost:approach+next*.58+Math.random()*310-(c.syva?380:0)})
  }
  if(!options.length)return false
  const {p,c}=options.sort((a,b)=>a.cost-b.cost)[0]
@@ -1532,7 +1558,7 @@ function corridorRun(s,from,to,rail,low=false,divert=false){
    const q=samples[clamp(i+j,0,n)]
    floor=Math.max(floor,surfaceElevation(q.x,q.y)-Math.abs(j)*.85)
   }
-  a.z=Math.max(floor,surfaceElevation(a.x,a.y))+(c.local?12:low?14:rail?32:27)
+  a.z=Math.max(floor,surfaceElevation(a.x,a.y))+(c.syva?5.8:c.local?12:low?14:rail?32:27)
   return a
  }))
  const start=path.getPoint(0),smooth=T.MathUtils.smoothstep
@@ -1542,13 +1568,13 @@ function corridorRun(s,from,to,rail,low=false,divert=false){
  }
  const look=t=>heading(t)+(backwards?pi:0)
  const a=look(0),r=106
- Object.assign(s,{kind:rail?'rail':low?'road pass':'highway',corridor:true,backwards,street:low,a,r,seconds:span/(backwards?18:low?21:24),travel:0,legs:null,
+ Object.assign(s,{kind:c.syva?'Syväraumankatu':rail?'rail':low?'road pass':'highway',corridor:true,backwards,street:low,a,r,seconds:span/(backwards?18:low?21:24),travel:0,legs:null,
   x:start.x-r*sin(a),y:start.y+r*cos(a),z:start.z+29-r*Math.tan(.21),h:r*Math.tan(.21)})
  const gust=gustTrack(s.seconds)
  s.run=t=>{
   const p=path.getPointAt(t),dive=1-smooth(t,0,.32),lift=smooth(t,.69,1)
   yaw=look(path.getUtoTmapping(t))+.064*s.dir*sin(pi*t)**2
-  pitch=.115+.095*dive+.052*lift
+  pitch=.115+.095*dive+.052*lift-(c.syva?.084*(1-dive)*(1-lift):0)
   const [offset,correction]=gust(t*s.seconds,.68*(1-dive)*(1-lift))
   const drift=offset+.18*sin(t*4.5)*sin(pi*t)
   distance=r/cos(pitch)
@@ -1918,7 +1944,7 @@ function flyNext(){
  const peak=high?285+Math.random()*65:long?175+Math.random()*80:clamp(range*.12,72,235)
  const wrap=v=>Math.atan2(sin(v),cos(v))
  // Turn the camera back along the inbound course while the eye carries on.
- if(!next.run&&range>550&&Math.random()<.027){
+ if(next.kind!=='wideOrbit'&&!next.run&&range>550&&Math.random()<.027){
   const a=Math.atan2(x-eye.x,eye.y-y),r=clamp(next.r,65,158)
   const h=Math.max(68,next.h),slide=90+Math.random()*110
   Object.assign(next,{kind:'lookBack',reverse:true,a,r,h,legs:null,travel:0})
@@ -1931,7 +1957,7 @@ function flyNext(){
    pitch=Math.atan2(height,run)
   }
  }
- const spiral=demoStops>=10&&!next.run&&range>next.r*2.5&&Math.random()<.32
+ const spiral=next.kind!=='wideOrbit'&&demoStops>=10&&!next.run&&range>next.r*2.5&&Math.random()<.32
  if(spiral){
   const drop=next.span*(.36+.44*Math.random())
   Object.assign(next,{kind:'inward',legs:null,travel:0,side:0,tilt:0,
@@ -2012,6 +2038,7 @@ function flyNext(){
  if(demoStops<10&&!next.onward&&!next.roam){
   next.duration=flight.lead+(next.legs||next.turn||next.reverse?12:9)+3*Math.random()
  }
+ if(next.kind==='wideOrbit'&&!next.run)next.duration=flight.lead+28
  shot=null
 }
 // Rate-limit time along the actual 3D eye path, including dives and orbits.
@@ -2127,6 +2154,7 @@ function arrive(f){
 }
 function highAngle(f,k){return f.high?14+5*k:10+4*k}
 demo.onchange=()=>{
+ stopSeason()
  leaveAcro();guiding=false
  document.body.classList.toggle('showTour',demo.checked)
  if(demo.checked){orbit.checked=true;lastSunPass=0;demoStops=0;bag=[];routeGoal=null;flyNext()}
@@ -2300,7 +2328,7 @@ function openingSeason(){
  return null
 }
 const openingDuration=24
-const climate=raumaClimate(Object.assign(id=>$(id),{rateAt:ms=>demoSpeed(solarAt(ms).direction.z),flight:()=>flight,descent:openingSeason,earlyTour:()=>demoStops<=10,opening:()=>shot?.intro||flight?.next.central||shot?.central,stop:()=>{if(demo.checked)endDemo()}}),updateLight)
+const climate=raumaClimate(Object.assign(id=>$(id),{rateAt:ms=>demoSpeed(solarAt(ms).direction.z),flight:()=>flight,descent:openingSeason,earlyTour:()=>demoStops<=10,opening:()=>shot?.intro||flight?.next.central||shot?.central,stop:()=>{if(demo.checked||seasonal)endDemo()}}),updateLight)
 const wx=climate.state
 function atmosphere(up,light,clear,decl){
  const style=Number($('styling').value)/100
@@ -2755,7 +2783,7 @@ function warmTransit(){
   renderer.setRenderTarget(transitBuffer)
   // Prepare distant landmark lighting with the scene lights and pass format.
   for(const mesh of buildings){
-   if(mesh.userData.landmark===124812750||mesh.userData.landmark===73048955)
+   if([124812750,73048955,129200069,1362815334,972314082].includes(mesh.userData.landmark))
     renderer.compileAsync(mesh,camera,scene).catch(console.warn)
   }
   // Compile one representative of each shared street shader before
@@ -2923,6 +2951,41 @@ if(early){
  yaw=early.yaw;pitch=early.pitch;distance=early.distance
  start=early.drag;keys=early.held
 }
+// Fixed weather, real Helsinki solar direction. Camera coordinates are metres.
+const seasonViews=[
+ ['02-20',900,'Snow',100,[-133,290,43],[-2060,1010,68],155],
+ ['08-23',1230,'Clear',0,[-560,55,182],null,46],
+ ['09-23',450,'Overcast',0,[-885,-951,103],[1608,-508,115],119],
+ ['05-12',1170,'Clear',0,[-2390,1410,112],[367,-709,83],144]
+]
+function seasonFrame(dt){
+ const s=seasonal,[,,,,a,b,duration]=seasonViews[s.i]
+ const t=Math.min(1,s.time/duration),u=t+t*t-t*t*t
+ const dx=b?b[0]-a[0]:320*cos(s.sun),dy=b?b[1]-a[1]:320*sin(s.sun)
+ const x=a[0]+u*dx,y=a[1]+u*dy,z=a[2]+(b?u*(b[2]-a[2]):0)
+ yaw=b?Math.atan2(-dx,dy):s.sun
+ if(s.i===2)yaw+=Math.atan2(sin(s.sun-yaw),cos(s.sun-yaw))*T.MathUtils.smootherstep(t,0,.92)
+ pitch=[.151,.067,.117,.17][s.i]
+ distance=230
+ target.set(x-distance*cos(pitch)*sin(yaw),y+distance*cos(pitch)*cos(yaw),z-distance*sin(pitch))
+ if(t===1)stopSeason()
+ else if(!document.hidden)s.time+=dt
+}
+$('seasons').querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{
+ const active=seasonal?.i===i
+ leaveAcro();endDemo()
+ if(active)return
+ guiding=false;stableSample=false;shot=null;orbit.checked=false
+ $('menu').open=false;$('places').selectedIndex=0;$('info').hidden=true
+ const [date,minutes,weather,cover]=seasonViews[i]
+ $('day').value='2026-'+date;hour.value=minutes;sky.value=weather;$('snow').value=cover
+ $('mode').value='color'
+ sky.onchange()
+ const sun=solarAt(0).direction
+ seasonal={i,button,time:0,sun:Math.atan2(-sun.x,sun.y)}
+ button.setAttribute('aria-pressed','true')
+ seasonFrame(0)
+})
 climate.init(initial)
 renderer.shadowMap.needsUpdate=true
 if(!document.getElementById("aerial"))document.body.classList.remove('loading')
@@ -2971,7 +3034,8 @@ function animate(now){
   const step=elapsed===0?0:framePeriod
   slowestFrame=Math.max(slowestFrame,elapsed)
   if(!document.hidden&&!previewImage&&(!preview.aerial||!first))tourFrame(step)
- }else {guiding=false;stableSample=false;moveCamera(dt)}
+ }else if(seasonal)seasonFrame(dt)
+ else {guiding=false;stableSample=false;moveCamera(dt)}
  climate.sync(clockDelta(now))
  let speed=dt*(keys.has('shift')?380:clamp(distance*.36,5,180))
  let f=(keys.has('w')-keys.has('s'))*speed,r=(keys.has('d')-keys.has('a'))*speed

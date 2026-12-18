@@ -29,6 +29,18 @@ footer>div{text-align:right;padding-left:14px;border-left:1px solid #ffffff44}
 }
 header h1{white-space:nowrap;line-height:1;text-align:center}header h1 span{display:block;font:italic .53em/1.1 Georgia,serif;letter-spacing:0;color:#346758}
 @media(max-width:360px){header h1{font-size:19px}header h1 span{font-size:11px}}
+#seasons{position:fixed;top:24px;right:127px;display:flex;z-index:2;gap:3px}
+#seasons button{color:white;opacity:.5;display:grid;place-items:center;background:transparent;border:0;padding:0;width:39px;height:39px;cursor:pointer;filter:drop-shadow(0 1px 3px #142531a8);transition:opacity .2s}
+#seasons button:is(:hover,:focus-visible,[aria-pressed=true]){opacity:1}
+#seasons button[aria-label^="Talvi"]{color:#479bd0}
+#seasons button[aria-label^="Kesä"]{color:#e5ad33}
+#seasons button[aria-label^="Syksy"]{color:#ce713e}
+#seasons button[aria-label^="Kevät"]{color:#56a65c}
+#seasons svg{color:inherit;width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+body.loading #seasons{display:none}
+body:has(#menu[open]) #seasons{right:265px}
+@media(max-width:850px){#seasons{top:10px;right:110px}}
+@media(max-width:620px){#seasons{top:84px;right:9px}body:has(#menu[open]) #seasons{display:none}}
 </style><body class="loading">
 <script>
 {
@@ -48,7 +60,7 @@ header h1{white-space:nowrap;line-height:1;text-align:center}header h1 span{disp
 <path d="M9 9L39 31M9 31L39 9" stroke-width="3"/>
 <rect x="17" y="12" width="14" height="16" rx="5" fill="#346758"/><circle cx="24" cy="21" r="3.5" stroke="white"/>
 </svg><h1>Rauma <span>from above</span></h1></header>
-<aside><details id="menu"><summary>Menu</summary><label for="places">Kohteet</label><select lang="fi" id="places"></select><form id="find"><input id="address" type="search" aria-label="Rauma street address" list="streets" placeholder="Street address" required maxlength="100"><datalist id="streets"></datalist><button>Go</button></form>
+<div id="seasons" role="group" lang="fi" aria-label="Vuodenaikalennot"><button type="button" aria-pressed="false" title="Talvi · Otanlahti · 15.00" aria-label="Talvi · Otanlahti · 15.00"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M9 5l3 3 3-3M9 19l3-3 3 3M3.34 7l17.32 10M4.4 11l4.1-1-1.1-4M16.6 18l-1.1-4 4.1-1M3.34 17L20.66 7M7.4 18l1.1-4-4.1-1M19.6 11l-4.1-1 1.1-4"/></svg></button><button type="button" aria-pressed="false" title="Kesä · Auringonlasku · 20.30" aria-label="Kesä · Auringonlasku · 20.30"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.6"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg></button><button type="button" aria-pressed="false" title="Syksy · Äijänsuo – Äyhöjärvi · 07.30" aria-label="Syksy · Äijänsuo – Äyhöjärvi · 07.30"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18C-1 6 13 7 20 3c1 13-4 20-14 15ZM3 22 16 9M9 16v-4M12 13h4"/></svg></button><button type="button" aria-pressed="false" title="Kevät · Marina Vista – Vesitorni · 19.30" aria-label="Kevät · Marina Vista – Vesitorni · 19.30"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 22v-6C5 16 3 12 3 8c6 0 9 3 9 8Zm0-3C12 6 16 3 22 3c0 6-4 10-10 10Z"/></svg></button></div><aside><details id="menu"><summary>Menu</summary><label for="places">Kohteet</label><select lang="fi" id="places"></select><form id="find"><input id="address" type="search" aria-label="Rauma street address" list="streets" placeholder="Street address" required maxlength="100"><datalist id="streets"></datalist><button>Go</button></form>
 <button id="share">Copy view link</button><input id="copyUrl" readonly hidden aria-label="View link"><div id="linkStatus" role="status"></div><div id="recentBox"><label for="recent">Recently refined</label><select id="recent"><option value="">Explore updates…</option></select><small id="recentNote" aria-live="polite"></small></div>
 <script id="recentData" type="application/json">[["Merikylpylän saunat","2026-12-16",2,-2363,1146,151,27,51],["Fåfängan paviljonki","2026-12-16",1,-2194.15,1135.6,248,23,55],["Nokka · Taidetorpan piha","2026-12-16",1,-2159.45,1222.9,-2,25,32],["Vilkuntie · Lajo","2026-12-16",1,1364,72,-290,25,43],["Vilkuntie · 15","2026-12-16",2,1392,114,59,25,48],["Vilkuntie · Poltin papan polku","2026-12-16",1,1270,124,31,26,52],["Vilkuntie 37","2026-12-16",1,1225.65,147.65,31,24,46],["Penunvahe southwest","2026-12-16",1,1260,156,211,28,40],["Penunvahe 1","2026-12-16",1,1223,179,-211,35,48],["Pyyrmanninvahe 12","2026-12-16",1,1383,210,-171,40,65]]</script><details open><summary>Render settings</summary>
 <div hidden class="advanced-render-controls"><label for="mode">View</label>
@@ -84,4 +96,4 @@ header h1{white-space:nowrap;line-height:1;text-align:center}header h1 span{disp
 <button id="live">Live Rauma · now</button><div id="status">Rauma · Finnish local time</div></div></details></details></aside>
 <div id="info" hidden></div>
 <footer><output id="perf">Building Rauma…</output><span>Left drag orbit · Right drag pan · Scroll zoom · WASD fly · Q/E height</span><div><a href="https://ryhti.syke.fi/en/front-page/services/instructions-for-using-open-interfaces-in-the-ryhti-system/">Syke Ryhti · addresses and buildings, adapted 2026</a> · Modified Copernicus Sentinel data 2025 · <a href="https://www.maanmittauslaitos.fi/en/maps-and-spatial-data/datasets-and-interfaces/product-descriptions/elevation-model-2-m">NLS Finland · Elevation Model 2 m, Topographic Database, Orthophoto and Laser Scanning 0.5 p, adapted 12/2026</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://open-meteo.com/">Open-Meteo</a></div></footer>
-<script src="links.js?v=vrfea145d6ec05758d"></script><script src="boot.js?v=vrfea145d6ec05758d"></script></body></html>
+<script src="links.js?v=vr261c1893e2a1dad3"></script><script src="boot.js?v=vr261c1893e2a1dad3"></script></body></html>

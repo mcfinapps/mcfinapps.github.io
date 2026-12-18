@@ -88,12 +88,15 @@ function fieldLines(ctx,x,y,w,h){
   ctx.restore()
  }
 
- for(const [a,b,angle,L,W,type] of pitches){
+ // The two Otanlahti grounds already have mapped, tapered boundaries.
+ for(const [a,b,angle,L,W,type,mapped] of [...pitches,
+  [-1589,767,77.3,100,44,'pesis',true],[-1525,757,78.4,100,49,'pesis',true]]){
+
   if(Math.abs(x-a)>w/2+90||Math.abs(y-b)>h/2+90)continue
   ctx.save();ctx.translate(a,b);ctx.rotate(angle*rad) // Canvas already maps world north to screen up.
   ctx.fillStyle=({football:'#60934f',training:'#568348',pesis:'#b77e56',volley:'#dac699',rink:'#84927e',tennis:'#ab6c53',padel:'#45788c'})[type]
-  ctx.fillRect(-L/2,-W/2,L,W)
-  ctx.strokeStyle='#f3ebd5';ctx.lineWidth=.16
+  if(!mapped)ctx.fillRect(-L/2,-W/2,L,W)
+  ctx.strokeStyle=mapped?'#fff5ddd0':'#f3ebd5';ctx.lineWidth=mapped?.24:.16
   if(type==='football'){
    ctx.fillStyle='rgba(200,218,162,.15)'
    for(let v=-L/2;v<L/2;v+=L/6)ctx.fillRect(v,-W/2,L/12,W)

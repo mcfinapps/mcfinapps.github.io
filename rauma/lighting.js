@@ -339,9 +339,10 @@ function monumentMaterial(base,hall,baseZ){
 function harbourMaterial(base,data){
  const tower=data.landmark===73048955,silo=data.landmark===124812750
  const span=data.span
- if(!tower&&!silo&&!span)return base
+ const campus=data.landmark===972314082,lookout=data.landmark===129200069,marina=data.landmark===1362815334
+ if(!tower&&!silo&&!span&&!lookout&&!marina&&!campus)return base
  const m=base.clone(),[x,y]=span?span.center:data.site
- const a=span?span.angle:(tower?1.1:3.35)*rad
+ const a=span?span.angle:campus?0:(tower?1.1:3.35)*rad
  const source=span?`
   float along=min(abs(p.x-spanSize.x+.85),abs(p.x+spanSize.x-.85));
   float across=abs(abs(p.y)-spanSize.y);
@@ -350,6 +351,28 @@ function harbourMaterial(base,data){
   float edge=exp(-14.*across*across)*smoothstep(.08,.84,p.z);
   float inside=1.-smoothstep(spanSize.x,spanSize.x+.4,abs(p.x));
   wash=vec3(1.,.61,.29)*inside*(pool*(.23+.46*edge)+.056*edge)*deck;
+ `:campus?`
+  float entry=exp(-.009*(p.x-44.)*(p.x-44.)-.018*(p.y+24.)*(p.y+24.));
+  float hall=smoothstep(62.,73.,p.y);
+  float activity=smoothstep(.15,.55,homeShare);
+  wash=vec3(1.,.72,.44)*(.065+.82*entry*exp(-.13*(p.z-3.)*(p.z-3.)));
+  if(abs(surface-1.)<.1){
+   float row=floor((p.z-2.8)/4.4);
+   float section=fract(dot(floor((roofNormal.xy+.1)*3.),vec2(.37,.23))+row*.41);
+   float lit=1.-smoothstep(.0,.13,section-.28*activity);
+   accent=mix(vec3(.94,.83,.66),vec3(1.,.65,.33),hall)*
+    (.008+lit*(.04+.23*activity)+entry*.30+hall*(.105+.14*activity));
+  }
+ `:lookout?`
+  float column=smoothstep(.7,3.,p.z)*(1.-smoothstep(14.,16.,p.z));
+  float beam=.45+.55*pow(abs(sin(4.*atan(p.y,p.x))),4.);
+  float gallery=exp(-.9*(p.z-15.9)*(p.z-15.9));
+  wash=vec3(1.,.72,.39)*(.09+column*(.20+.68*beam)+gallery*1.35);
+ `:marina?`
+  float cornice=exp(-3.*pow(abs(p.z-7.15),2.))+exp(-4.*pow(abs(p.z-3.85),2.));
+  wash=vec3(1.,.61,.3)*(.105+.72*cornice);
+  if(abs(surface-1.)<.1&&p.z>.4&&p.z<7.1)
+   accent=vec3(1.,.56,.24)*(.11+.24*smoothstep(.05,.6,homeShare))*(.8+.2*sin(p.x*1.7+p.y*.6));
  `:tower?`
   float pillar=1.-smoothstep(19.8,20.2,p.z);
   float brick=smoothstep(19.9,20.3,p.z)*(1.-smoothstep(33.6,34.,p.z));
@@ -374,10 +397,10 @@ function harbourMaterial(base,data){
   if(p.x>10.48&&p.x<10.7&&p.y<0.&&p.y> -19.&&p.z>6.&&vColor.b>vColor.r)
    accent=vec3(.68,.53,.29)*step(.34,fract(floor(p.z/6.)*.613+floor(p.y/4.)*.37));
  `
- m.customProgramCacheKey=()=>span?'spanLighting':tower?'waterTowerLighting':'siloLighting'
+ m.customProgramCacheKey=()=>campus?'campusLighting':lookout?'lookoutLighting':marina?'marinaLighting':span?'spanLighting':tower?'waterTowerLighting':'siloLighting'
  m.onBeforeCompile=s=>{
   base.onBeforeCompile(s)
-  s.uniforms.originM={value:new T.Vector3(x,y,span?span.z:elevation(x,y))}
+  s.uniforms.originM={value:new T.Vector3(x,y,span?span.z:(campus||lookout||marina?0:elevation(x,y)))}
   s.uniforms.axisM={value:new T.Vector2(cos(a),sin(a))}
   s.uniforms.spanSize={value:new T.Vector2(span?span.L/2:0,span?span.w:0)}
   s.fragmentShader='uniform vec3 originM;uniform vec2 axisM,spanSize;\n'+s.fragmentShader.replace('#include <lights_lambert_fragment>',`
