@@ -1,5 +1,5 @@
 // One indexed canopy per 500 m tile. The same vertices back both index levels.
-function woodlandMeshes(samples,add,scene,material){
+function woodlandMeshes(samples,add,scene,material,cover=null){
  // Four staggered rings in the near mesh, one at distance. Shared by all stands.
  function rounded(detail){
   const g=new T.BufferGeometry(),pos=[],norm=[],ao=[],kind=[],idx=[]
@@ -123,10 +123,11 @@ function woodlandMeshes(samples,add,scene,material){
   const bank=(52-Math.abs(y-Math.min(1399,1286+.76*(x+1880))))/28
   return Math.max(0,Math.min(1,Math.max(pineGrove,Math.min(bank,(x+1960)/45,(-1520-x)/30))))
  }
+ cover?.flora?.stands(samples,leaves,openStand)
  function grow(i,j){
   const cols=101,rows=Math.min(100,1040-j)+1
   const mesh=new T.BufferGeometry(),near=[],far=[],lookup=new Int32Array(cols*rows).fill(-1)
-  const pos=[],rgb=[],ao=[]
+  const pos=[],rgb=[],ao=[],drop=cover?.flora?[]:null
   // A clipped woodland cell was rising through the level entrance court.
   const height=k=>{
    const X=i+k%cols,Y=j+Math.floor(k/cols)
@@ -152,6 +153,11 @@ function woodlandMeshes(samples,add,scene,material){
    // One rolling crown surface. Retain the surveyed holes and break up the skyline.
    const peak=species===1?.55+.53*r:species===2?.71+.29*r:.64+.38*r
    pos.push(x,y,z+(h?h*peak*(1-.96*open):-.62))
+   if(drop){
+    const type=window.Nightfall.standType(x,y,r)
+    const deciduous=species===2?1:species===1?0:type<0?.35:type>=2?1:0
+    drop.push(pos.at(-1)-z+2.6,deciduous)
+   }
    const tint=palette[h<3.6?0:species]
    rgb.push(tint[0]*b,tint[1]*b,tint[2]*b)
    ao.push(Math.round((148+107*Math.min(1,h/7))*(1-.39*shelter)))
@@ -172,6 +178,7 @@ function woodlandMeshes(samples,add,scene,material){
   }
   if(!near.length)return
   mesh.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  if(drop)mesh.setAttribute('uv',new T.Float32BufferAttribute(drop,2))
   mesh.setAttribute('color',new T.Float32BufferAttribute(rgb,3))
   mesh.setAttribute('kind',new T.Uint8BufferAttribute(new Uint8Array(ao.length).fill(45),1))
   mesh.setAttribute('bakedAO',new T.Uint8BufferAttribute(ao,1,true))
@@ -181,7 +188,7 @@ function woodlandMeshes(samples,add,scene,material){
   const plants=[]
   let seed=127+i+1811*j
   const rand=()=>((seed=seed*16807%2147483647)/2147483647)
-  for(let v=0;v<rows-1;v++)for(let u=0;u<100;u++){
+  if(!drop)for(let v=0;v<rows-1;v++)for(let u=0;u<100;u++){
    const k=u+cols*v,h=height(k)/16
    if(!h)continue
    const global=(j+v)*stride+i+u
@@ -209,9 +216,10 @@ function woodlandMeshes(samples,add,scene,material){
   let count=0
   for(const p of plants)if(claim(p[0],p[1],1.26*Math.max(p[3],p[4])))plants[count++]=p
   plants.length=count
+  let clump=null
   if(plants.length){
    for(let n=plants.length-1;n>0;n--){const j=Math.floor(rand()*(n+1)),p=plants[n];plants[n]=plants[j];plants[j]=p}
-   const clump=new T.InstancedMesh(crown,material,plants.length)
+   clump=new T.InstancedMesh(crown,material,plants.length)
    plants.forEach(([x,y,z,w,d,h,a,c],k)=>{
     m.makeRotationZ(a).scale(scale.set(w,d,h)).setPosition(x,y,z)
     clump.setMatrixAt(k,m);clump.setColorAt(k,color.setHex(tones[c]))
@@ -221,6 +229,8 @@ function woodlandMeshes(samples,add,scene,material){
    scene.add(clump);clusters.push(clump)
   }
   tiles.at(-1).object=add(mesh,{regional:true,label:'Woodland'})
+  if(drop)tiles.at(-1).object.material=material
+  cover?.add(i,j,lookup,mesh,tiles.at(-1).object,clump)
  }
  // Only the transition band needs a second draw. Share the vertex and
  // instance buffers and keep a single caster for the two representations.
@@ -242,6 +252,7 @@ function woodlandMeshes(samples,add,scene,material){
     other.boundingSphere=m.boundingSphere
    }
    other.receiveShadow=true
+   cover?.surface(other)
    scene.add(other)
    pair={mix,other,inside}
    changes.set(m,pair)

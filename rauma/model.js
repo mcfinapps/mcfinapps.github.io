@@ -642,14 +642,26 @@ function forks(z,h){
   face('655f56',p,q,tip);face('655f56',q,b,tip);face('655f56',b,p,tip)
  }
 }
-function* worldSteps(add,claim=crownSpace()){
+function* worldSteps(add,claim=crownSpace(),plant=null,interactive=false){
  reserveRows(claim)
  let seed=341,rand=()=>((seed=seed*16807%2147483647)/2147483647)
  const buildings=features.filter(f=>f[1].building),trees=[],parks=[]
  for(let [id,t,p] of buildings){
  wayID=id
  const def=blocks[id]
- if(id===128190404)canopy(p)
+ // The two mapped central carports share the district parking court.
+ if(id===333056291||id===333056303){
+  const [a,b,c]=p
+  const L=Math.hypot(b[0]-a[0],b[1]-a[1]),W=Math.hypot(b[0]-c[0],b[1]-c[1])
+  point=frame((a[0]+c[0])/2,(a[1]+c[1])/2,Math.atan2(b[1]-a[1],b[0]-a[0])/rad)
+  solid(0,0,2.67,L+.18,W+.2,.24,'545b62')
+  const n=Math.round(L/5.5)
+  for(const s of [-1,1]){
+   solid(s*(L/2-.08),0,-.55,.16,W,3.22,'c9caca')
+   for(let j=1;j<n;j++)solid(L*(j/n-.5),s*(W/2-.23),-.55,.15,.15,3.22,'8e9497')
+  }
+ }
+ else if(id===128190404)canopy(p)
  else if(id===128190398)copperCorner(p)
  else if(id===123835606)chapel()
  else if(id===1366057448){
@@ -814,10 +826,12 @@ function* worldSteps(add,claim=crownSpace()){
   ring(2.8,1,0,.23,.91,.23,'383a39')
  for(let x of [3.6,5.4])solid(x,.76,.43,.06,.06,.55,'383a39')
  // Drone nadir registration relative to Öysti, horizontal image axis points north.
+ const fittings=interactive?[]:null
  const market=frame(-7.635,-20.915,-7)
  const locate=(u,v)=>{let [x,y]=market((v-251)*.09,(u-395)*.09);point=frame(x,y,-7)}
  for(const [u,v] of [[319,141],[481,144],[646,145],[818,145],[987,145],[321,624],[483,615],[648,609],[816,597],[982,587]]){
  locate(u,v)
+ const first=types.length,slots=[]
  const iron='32393b'
  ring(0,0,2.86,.34,.33,.52,'454742')
  ring(0,0,3.17,.54,.24,.31,'728242')
@@ -827,9 +841,10 @@ function* worldSteps(add,claim=crownSpace()){
  const arc=(j,d)=>point(sign*(.43+.43*cos(j*pi/10)),0,5.04+.63*sin(j*pi/10)+d)
  for(let j=0;j<10;j++)face(iron,arc(j,0),arc(j+1,0),arc(j+1,.055),arc(j,.055))
  ring(sign*.86,0,4.98,.31,.22,.07,iron)
- if(typeof luminaire==='function')luminaire(point(sign*.86,0,4.87),4.87,false,.82)
+ if(typeof luminaire==='function')slots.push(luminaire(point(sign*.86,0,4.87),4.87,false,.82))
  ring(sign*.86,0,4.86,.13,.115,.23,'fff0cd')
  }
+ fittings?.push([first,types.length,'lantern',-7,{foot:point(0,0,0).slice(0,2),slots}])
  }
  for(let v of [207,375,531]){
   locate(979,v)
@@ -839,29 +854,37 @@ function* worldSteps(add,claim=crownSpace()){
  for(let u of [823,934]){
   locate(u,199)
   for(let i=-2;i<=2;i++){
+   const first=types.length
    for(let x of [-.42,.42])solid(x,i*.87,0,.063,.06,.82,'484b4b')
    solid(0,i*.87,.8,.91,.06,.06,'484b4b')
+   fittings?.push([first,types.length,'rack',-7])
   }
  }
  for(let v of [332,396,462,524]){
   locate(1050,v)
+  const first=types.length
   solid(0,0,.02,1.88,.67,.52,'565555')
   for(let j=-2;j<=2;j++)ring(j*.34,0,.52,.28,.29,.17,j%2?'a45461':'829352',6)
+  fittings?.push([first,types.length,'planter',-7])
  }
  for(const [,t,[[x,y]]] of features){
   if(!t.prop&&t.amenity!=='bench')continue
+  const first=types.length
   point=frame(x,y,0)
   if(t.prop==='bus_stop'){
    ring(0,0,0,.044,2.85,.044,'636967',6)
    solid(0,0,2.33,.47,.08,.56,'e6b342')
    solid(0,0,2.47,.32,.09,.19,'364960')
+   fittings?.push([first,types.length,'stop',0,{foot:[x,y]}])
   }else if(t.prop==='street_lamp'){
    ring(0,0,0,.104,6,.053,'4e5455',6)
-   if(typeof luminaire==='function')luminaire(point(.26,0,5.97),5.97)
+   const lamp=typeof luminaire==='function'?luminaire(point(.26,0,5.97),5.97):null
    solid(.26,0,6,.72,.26,.16,'434847')
+   fittings?.push([first,types.length,'lantern',0,{foot:[x,y],slots:[lamp]}])
   }else{
    solid(0,0,.44,1.95,.49,.09,'85634a')
    for(let s of [-1,1])solid(.76*s,0,0,.09,.46,.44,'454646')
+   fittings?.push([first,types.length,'bench',0])
   }
  }
  for(let s of [-1,1]){
@@ -885,7 +908,7 @@ function* worldSteps(add,claim=crownSpace()){
   point=frame(x,y,-16.72)
   solid(0,0,0,1.04,.26,.56+.16*cos(i*j),'686462')
  }
- add(finish(),{label:'Kauppatori lamps'})
+ add(finish(),{label:'Kauppatori lamps',looseProps:fittings})
  for(let [,t,p] of features){
   if(t.natural==='tree')trees.push(p[0])
   if(t.landuse==='cemetery'||t.leisure==='park'||t.natural==='wood'||t.landuse==='forest')parks.push(p)
@@ -965,6 +988,7 @@ function* worldSteps(add,claim=crownSpace()){
  if(hypot(x-445,y+278)<24||wet(x,y))continue
  if(x>-104&&x< -73&&y>-227&&y< -210)continue
  if(!claim(x,y,radius))continue
+ if(plant){plant(x,y,h);for(let n=0;n<10;n++)rand();continue}
  point=frame(x,y,rand()*180)
  forks(0,h)
  ring(0,0,0,h*.024,h*.73,h*.013,'625144',5)
@@ -978,5 +1002,5 @@ function* worldSteps(add,claim=crownSpace()){
  for(let i=0;i<sphere.count;i+=3)face(c,q(i),q(i+1),q(i+2),null,8)
  }
  }
- add(finishCrowns(groups),{label:'Trees'})
+ if(!plant)add(finishCrowns(groups),{label:'Trees'})
 }

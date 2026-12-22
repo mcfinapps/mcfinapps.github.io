@@ -31,7 +31,7 @@ if(typeof window==='undefined'&&typeof importScripts==='function'){
 }
 // Mesh generation is serial (the city modeller shares scratch arrays).
 // Coarse massing persists during flights. Fetch detailed tiles ahead of motion.
-function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[]){
+function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[],trackStructures=false,onParked=null,groves=null){
  const shape=new T.BoxGeometry()
  const count=shape.attributes.position.count
  shape.setAttribute('kind',new T.Uint8BufferAttribute(new Uint8Array(count),1))
@@ -39,6 +39,16 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
  shape.setAttribute('bakedAO',new T.Uint8BufferAttribute(new Uint8Array(count).fill(248),1,true))
  const scale=new T.Vector3(),m=new T.Matrix4(),color=new T.Color()
  const entries=tileIndex.map(([key,x,y,boxes])=>{
+  if(trackStructures&&window.Nightfall?.skyline){
+   const g=window.Nightfall.skyline(key,boxes,elevation,districtPlans,vesselBoxes)
+   if(g){
+    const coarse=new T.Mesh(g,mat)
+    coarse.matrixAutoUpdate=false
+    coarse.name='Nightfall · distant district '+key
+    scene.add(coarse)
+    return {key,x,y,coarse,retry:0,failures:0}
+   }
+  }
   boxes=boxes.filter(([x,y])=>!vesselBoxes.has(x+","+y))
   const coarse=new T.InstancedMesh(shape,mat,boxes.length)
   boxes.forEach(([u,v,w,d,h,angle,roof],i)=>{
@@ -48,7 +58,7 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
    coarse.setColorAt(i,color.set('#'+roof))
   })
   if(boxes.length)scene.add(coarse)
-  return {key,x,y,coarse,retry:0}
+  return {key,x,y,coarse,retry:0,failures:0}
  })
  const previous=new T.Vector2()
  let last=-Infinity,previousFrame=0,running=0,queue=[]
@@ -62,10 +72,10 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
  props.onBeforeCompile=shader=>{
   mat.onBeforeCompile(shader)
   shader.fragmentShader=shader.fragmentShader.replace('void main() {',`void main() {
-   float fade=smoothstep(645.,990.,distance(worldP,cameraPosition));
+   float fade=smoothstep(645.,990.,${trackStructures?'distance(worldP.xy,roadFocus)':'distance(worldP,cameraPosition)'});
    if(fade>fract(52.982*fract(dot(floor(gl_FragCoord.xy)+19.,vec2(.06711056,.00583715)))))discard;`)
  }
- let drawCars;const fleet=(rows,meshes)=>(drawCars??=parkingFleet(scene,props))(rows,meshes)
+ let drawCars;const fleet=(rows,meshes)=>(drawCars??=parkingFleet(scene,props,trackStructures))(rows,meshes)
  const lots=new Map()
  for(const row of parkedRows){
   const key=Math.floor(row[0]/400)+','+Math.floor(row[1]/400)
@@ -153,25 +163,49 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
    const e=queue.shift()
    if(e.pending||e.meshes||e.ready||e.retry>performance.now())continue
    const controller=e.pending=new AbortController()
+   // A hung response must not occupy one of four fetch slots indefinitely.
+   let timedOut=false
+   const timeout=setTimeout(()=>{
+    if(!controller.signal.aborted){timedOut=true;controller.abort()}
+   },Math.min(16000,3200*2**e.failures))
    running++
    packed(e.key,true,controller.signal).then(data=>{
     if(!controller.signal.aborted){
      // Extract before dispatch so the worker and fallback both omit legacy boxes.
      e.parking=[]
+     if(groves){
+      groves.district(e.key,data.plants,data.props)
+      data.plants=[]
+      if(data.props)data.props=data.props.filter(p=>!groves.has(p[0]))
+     }
      if(data.props)data.props=data.props.filter(([kind,x,y,a])=>{
       if(kind!=='parked')return true
       e.parking.push([x,y,a||0,elevation(x,y)])
       return false
      })
+     e.failures=e.retry=0
+     if(trackStructures)data.trackStructures=true
      e.ready=data;prepare()
     }
    }).catch(err=>{
-    if(err.name!=='AbortError'){e.retry=performance.now()+15000;console.warn(e.key,err)}
-   }).finally(()=>{running--;e.pending=null;run()})
+    if(!e.retire&&(timedOut||!controller.signal.aborted)){
+     e.retry=performance.now()+Math.min(15000,240*2**e.failures)
+     e.failures=Math.min(6,e.failures+1)
+     console.warn(e.key,timedOut?'Tile request timed out':err)
+    }
+   }).finally(()=>{clearTimeout(timeout);running--;e.pending=null;run()})
   }
  }
  let destination=null,lastAttach=-Infinity
- function update(cam,target,now,approach=false,landing=false){
+ const visible=new T.Frustum(),clip=new T.Matrix4(),cell=new T.Sphere(new T.Vector3(),300)
+ let lastCity=-1,lastDamage=-Infinity
+ function update(cam,target,now,approach=false,landing=false,game=null){
+  const world=game?.world
+  if(world&&world.skylineVersion!==lastCity&&now-lastDamage>230){
+   for(const e of entries)if(e.coarse.geometry.userData.houses)
+    window.Nightfall.skylineState(e.coarse.geometry,world.structuralState)
+   lastCity=world.skylineVersion;lastDamage=now
+  }
   if(destination&&!approach){
    destination.until??=now+3000
    if(now>=destination.until)destination=null
@@ -180,14 +214,30 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
    const x=cam.x,y=cam.y
    const lead=new T.Vector2(x,y).sub(previous).multiplyScalar(1100/(now-last)).clampLength(0,490)
    previous.set(x,y);last=now
+   const c=game?.chase&&game.env.camera
+   if(c)visible.setFromProjectionMatrix(clip.multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse))
    for(const e of entries){
     const dist=(a,b)=>hypot(e.x-a,e.y-b)
     const here=Math.min(dist(x,y),dist(target.x,target.y)+65,dist(x+lead.x,y+lead.y)+95)
-    e.score=here
+    // Give visible districts ahead of the camera priority over the rear ring.
+    const dx=target.x-x,dy=target.y-y
+    const k= Math.min(3,680/Math.max(1,hypot(dx,dy)))
+    e.score=Math.min(here,dist(x+k*dx,y+k*dy)+270)
+    if(c){
+     // The external view looks far in front of the orbit. Prefer a
+     // footprint intersecting the lens over an equally close rear cell.
+     // Keep the gunner's centre warm when the operator switches inside.
+     cell.center.set(e.x,e.y,16)
+     const forward=visible.intersectsSphere(cell)
+     const centre=dist(game.focus.x,game.focus.y)
+     if(!forward)e.score+=310
+     else e.score=Math.min(e.score,dist(x,y)*.62+72,dist(target.x+lead.x,target.y+lead.y)+175)
+     e.score=Math.min(e.score,centre+178)
+    }
     if(destination){
      // Reserve the inner destination ring through download, build and GPU upload.
      const d=e.arrivalDistance
-     e.score=Math.min(here,d<640?d*.42:d*.86+35)
+     e.score=Math.min(e.score,d<640?d*.42:d*.86+35)
     }
     if(e.meshes&&now<e.keepUntil)e.score=Math.min(e.score,550)
    }
@@ -206,7 +256,11 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
   }
   const dt=Math.min(.09,(now-previousFrame)/1000)
   previousFrame=now
-  for(const entry of entries)if(entry.meshes)blend(entry,dt)
+  for(const entry of entries)if(entry.meshes){
+   // The near handover finishes before the plane outruns the new cell.
+   const fade=trackStructures&&!entry.retire&&entry.score<720?1.8:1
+   blend(entry,dt*fade)
+  }
   prepare()
   const e=entries.find(o=>o.ready&&!o.retire&&(!online||o.parts))
   const center=uniforms.roadNearCenter?.value
@@ -235,10 +289,18 @@ function makeStreamer(scene,mat,add,regionalTiles,renderer,uniforms,parkedRows=[
    }
    e.parts=null
   }else buildChunk(e.key,group,attach)
-  if(e.parking?.length)fleet(e.parking,e.meshes)
+  if(e.parking?.length){
+   const first=e.meshes.length
+   fleet(e.parking,e.meshes)
+   if(onParked)for(let i=first;i<e.meshes.length;i++)onParked(e.meshes[i])
+  }
   e.parking=null
   e.spill=spills.slice(begin)
-  e.progress=0;blend(e,.001)
+  // A coarse full-height box would refill damaged facades during the
+  // cross-fade. Swap the affected cell as a unit under the gun camera.
+  if(trackStructures&&e.meshes.some(m=>m.children.some(c=>c.name==='Impact marks'||c.name==='Fractured masonry'))){
+   e.progress=1;e.coarse.visible=false
+  }else{e.progress=0;blend(e,.001)}
   if(e.score<600)renderer.shadowMap.needsUpdate=true
   if(center&&e.spill.some(([x,y])=>Math.abs(x-center.x)<108&&Math.abs(y-center.y)<108))update.dirty=true
 

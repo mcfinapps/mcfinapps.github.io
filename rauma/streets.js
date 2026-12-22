@@ -368,7 +368,8 @@ function streetWall(A,B,h,paint,trim,layout,sash=trim,decorated=false,id=0){
    if(nurmi||salon||linen||blue||tex){
     const steps=salon?2:1
     for(let j=0;j<steps;j++){
-     const z=(j+1)*bottom/steps,d=.68-j*.27
+     // Let the timber sill stand above the top step.
+     const z=(j+1)*bottom/steps-(j===steps-1?.014:0),d=.68-j*.27
      strip(x,z-bottom/steps-.04,W+.44,bottom/steps+.04,'878078',d)
      face('a69e92',P(l-.22,z,.04),P(r+.22,z,.04),P(r+.22,z,d),P(l-.22,z,d))
     }
@@ -1250,7 +1251,7 @@ function eastFront(id,A,B,h,paint,trim,layout){
  }
  point=frame(...P(w*.37,-.55).slice(0,2),0)
  ring(0,0,h-.84,.18,.12,.055,iron)
- if(typeof luminaire==='function')luminaire(point(0,0,h-.92),h-.92,false,.54)
+ if(typeof luminaire==='function')luminaire(point(0,0,h-.92),h-.92,false,.54,id)
  ring(0,0,h-.94,.062,.1,.086,'f1ebcf')
  face(iron,q(w*.37-.025,h-.73,.55),q(w*.37+.025,h-.73,.55),q(w*.37+.025,h-.73,.04),q(w*.37-.025,h-.73,.04))
  if(id===128293041||gallery){

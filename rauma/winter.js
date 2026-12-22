@@ -1,8 +1,10 @@
 // Extract before AO subdivision. Shared ridge and valley edges stay inside the snow.
-function winterLayer(scene,coverage,patchShadows){
- const details=winterDetails(scene,patchShadows)
+function winterLayer(scene,coverage,patchShadows,bindAttachment=null){
+ const roofRuns=bindAttachment?[]:null
+ const details=winterDetails(scene,patchShadows,!!bindAttachment)
  const vertices=[],lift=[],indices=[]
  function collect(g,data){
+  const first=indices.length
   const {position:p,kind,normal}=g.attributes
   const samples=data.outline.map(([x,y])=>elevation(x,y)).sort((a,b)=>a-b)
   const base=samples[Math.floor(samples.length/2)]
@@ -10,12 +12,19 @@ function winterLayer(scene,coverage,patchShadows){
   const edges=new Map(),shared=new Map()
   // Weld the outer ring across roof planes. The inset holds the slope
   // normal away from each crease so only a narrow band rounds over.
+  // Vary snow depth between buildings, not between inset vertices.
+  // On long, thin roof triangles even a few millimetres of height
+  // difference along a narrow inset tip its normal into a visible stripe.
+  // Keep the draped lip continuous with the upper plane.
+  const [rx,ry]=data.outline[0]
+  const depthAt=bindAttachment?()=>depth: p=>.37+.026*Math.sin(p[0]*.74+p[1]*.3)
+  const depth=.37+.026*Math.sin(rx*.74+ry*.3)
   function top(a){
    const key=a.join(',')
    if(shared.has(key))return shared.get(key)
    const k=vertices.length/3
    vertices.push(...a)
-   lift.push(0,0,.37+.026*Math.sin(a[0]*.74+a[1]*.3))
+   lift.push(0,0,depthAt(a))
    shared.set(key,k)
    return k
   }
@@ -65,7 +74,7 @@ function winterLayer(scene,coverage,patchShadows){
     const index=vertices.length/3
     for(const p of [a,b]){
      const v=outward.get(p.join(','))
-     const depth=.37+.026*Math.sin(p[0]*.74+p[1]*.3)
+     const depth=depthAt(p)
      const sag=load(p)
      const reach=Math.sin(angle)*depth*(.84+.86*sag)
      vertices.push(...p)
@@ -74,12 +83,25 @@ function winterLayer(scene,coverage,patchShadows){
     if(j)indices.push(index-2,index,index-1,index-1,index,index+1)
    }
   }
+  if(roofRuns&&indices.length>first)roofRuns.push([data.id,first,indices.length])
  }
  function finish(){
   const g=new T.BufferGeometry()
   // Construct at full depth for valid edge normals, then morph toward bare roofs.
   g.setAttribute('position',new T.Float32BufferAttribute(vertices.map((v,i)=>v+lift[i]),3))
   g.setIndex(indices)
+  // Drop only the snow shell over a hit roof. The underlying roof still has
+  // its seasonal material. Restore the exact index range on a city reset.
+  if(roofRuns)for(const [id,first,end] of roofRuns){
+   const index=g.index
+   let original
+   bindAttachment(id,loss=>{
+    if((loss>0)===!!original)return
+    if(loss>0){original=index.array.slice(first,end);index.array.fill(index.array[first],first,end)}
+    else{index.array.set(original,first);original=null}
+    index.addUpdateRange(first,end-first);index.needsUpdate=true
+   })
+  }
   indices.length=0
   // Equal face weights prevent long triangles dominating hip normals.
   const normals=new T.BufferAttribute(new Float32Array(vertices.length),3)
@@ -110,13 +132,16 @@ function winterLayer(scene,coverage,patchShadows){
    }
   }
   mesh.castShadow=mesh.receiveShadow=true
+  if(bindAttachment){mesh.matrixAutoUpdate=false;g.userData.snowRoofs=true}
   scene.add(mesh)
   const accumulate=details.finish()
-  return (amount,inspect)=>{
+  const settle=(amount,inspect)=>{
    accumulate(inspect?0:amount)
    mesh.visible=!inspect&&amount>.16
    mesh.morphTargetInfluences[0]=1-Math.max(0,(amount-.16)/.84)
   }
+  settle.project=accumulate.project
+  return settle
  }
  return {collect,finish}
 }
@@ -147,12 +172,13 @@ float snowField(vec2 p){
 `
 
 // Reuse the actual opening positions, including irregular shop bays.
-function winterDetails(scene,patchShadows){
+function winterDetails(scene,patchShadows,airborne=false){
+ const cell=125
  let seed=8193
  const rand=()=>((seed=seed*16807%2147483647)/2147483647)
  const pending=[],doors=[],groups=new Map()
  const add=(x,y,z,angle,w,d,h,ledge=false)=>{
-  const key=Math.floor(x/125)+','+Math.floor(y/125)
+  const key=Math.floor(x/cell)+','+Math.floor(y/cell)
   if(!groups.has(key))groups.set(key,[])
   groups.get(key).push({x,y,z,angle,w,d,h,ledge})
  }
@@ -206,25 +232,84 @@ function winterDetails(scene,patchShadows){
    }
   }
   const sphere=new T.SphereGeometry(1,12,8)
+  // Window ledges are 8–11 cm deep. Keep the same positions, snow growth,
+  // normals and material. Use fewer facets when a metre spans only a few
+  // pixels. Align both lower meshes to the axes of the original ellipsoid.
+  const medium=airborne?new T.SphereGeometry(1,8,6):sphere
+  const far=airborne?new T.SphereGeometry(1,8,4):sphere
   const material=new T.MeshLambertMaterial({color:0xf1f6ff})
   material.onBeforeCompile=patchShadows
+  // The live clock changes snow depth every few frames. Cache the static
+  // threshold, rotation, scale, centre and ground/ledge flag for each drift.
+  function footprints(items){
+   const data=new Float64Array(items.length*10)
+   let i=0
+   for(const o of items){
+    data[i++]=.18+.31*(1+Math.sin(o.x*3+o.y*7))
+    data[i++]=Math.cos(o.angle);data[i++]=Math.sin(o.angle)
+    data[i++]=o.w;data[i++]=o.d;data[i++]=o.h
+    data[i++]=o.x;data[i++]=o.y;data[i++]=o.z;data[i++]=o.ledge?0:1
+   }
+   return data
+  }
+  function fillInstances(batch,amount){
+   const {mesh,data}=batch,a=mesh.instanceMatrix.array
+   const rise=.115*amount*amount
+   // InstancedMesh starts with identity matrices. With Z rotation only,
+   // the other entries stay constant, even after sorting for the camera.
+   let k=0
+   for(let i=0;i<data.length;i+=10){
+    const onset=data[i],growth=(amount-onset)/(1-onset)
+    if(growth<.01)continue
+    const size=Math.sqrt(growth),w=data[i+3]*size,d=data[i+4]*size
+    a[k]=data[i+1]*w;a[k+1]=data[i+2]*w
+    a[k+4]=-data[i+2]*d;a[k+5]=data[i+1]*d
+    a[k+10]=data[i+5]*growth
+    a[k+12]=data[i+6];a[k+13]=data[i+7];a[k+14]=data[i+8]+data[i+9]*rise
+    k+=16
+   }
+   return k/16
+  }
+
+  // All three source spheres are centred at zero. Like Sphere.applyMatrix4,
+  // use the largest basis column for a conservative radius. Skip the union
+  // only when the current bound already encloses the entire new sphere.
+  const pile=new T.Sphere()
+  function updateBounds(mesh){
+   const g=mesh.geometry,m=mesh.instanceMatrix.array
+   if(!g.boundingSphere)g.computeBoundingSphere()
+   const r=g.boundingSphere.radius
+   const bounds=mesh.boundingSphere??=new T.Sphere()
+   bounds.makeEmpty()
+   for(let i=0;i<mesh.count*16;i+=16){
+    pile.center.fromArray(m,i+12)
+    pile.radius=r*Math.sqrt(Math.max(m[i]*m[i]+m[i+1]*m[i+1],m[i+4]*m[i+4]+m[i+5]*m[i+5],m[i+10]*m[i+10]))
+    const spare=bounds.radius-pile.radius
+    if(spare<0||bounds.center.distanceToSquared(pile.center)>spare*spare)bounds.union(pile)
+   }
+  }
   const batches=[]
   for(const entries of groups.values()){
    const items=entries.filter(o=>o.ledge||clear(o.x,o.y,o.w))
    if(!items.length)continue
    const mesh=new T.InstancedMesh(sphere,material,items.length)
    mesh.receiveShadow=mesh.castShadow=true
+   if(airborne){mesh.matrixAutoUpdate=false;mesh.name='Snow banks and sills'}
    mesh.visible=false
-   scene.add(mesh);batches.push({items,mesh})
+   scene.add(mesh);batches.push(airborne?{data:footprints(items),mesh}:{items,mesh})
   }
+  if(airborne){groups.clear();doors.length=0}
   let previous=-1
   const m=new T.Matrix4(),scale=new T.Vector3()
-  return amount=>{
-   if(amount===previous)return
+  const grow=amount=>{
+   if(amount===previous||airborne&&amount<=.18&&previous<=.18)return
    previous=amount
-   for(const {items,mesh} of batches){
+   for(const batch of batches){
+    const {items,mesh}=batch
+    batch.sourceReady=false
     let count=0
-    for(const o of items){
+    if(airborne)count=fillInstances(batch,amount)
+    else for(const o of items){
      const onset=.18+.31*(1+Math.sin(o.x*3+o.y*7))
      const growth=Math.max(0,(amount-onset)/(1-onset))
      if(growth<.01)continue
@@ -234,9 +319,82 @@ function winterDetails(scene,patchShadows){
      mesh.setMatrixAt(count++,m)
     }
     mesh.count=count;mesh.visible=count>0
-    if(count){mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere()}
+    if(count){
+     mesh.instanceMatrix.needsUpdate=true
+     if(airborne)updateBounds(mesh)
+     else mesh.computeBoundingSphere()
+    }
    }
   }
+  // Keep off-screen instances after the visible ones. The sun sees the
+  // whole batch, so their shadows can still reach the visible ground.
+  // Only tiles crossing a frustum edge need individual tests.
+  const clip=new T.Frustum(),projection=new T.Matrix4()
+  function frame(batch){
+   const {mesh}=batch,{center,radius}=mesh.boundingSphere,meta=mesh.userData
+   let bits=0
+   for(let j=0;j<6;j++){
+    const d=clip.planes[j].distanceToPoint(center)
+    if(d< -radius){meta.sightCount=0;return}
+    if(d<radius)bits|=1<<j
+   }
+   meta.sightCount=mesh.count
+   if(!bits)return
+   const positions=mesh.instanceMatrix,write=positions.array
+   // The original transforms are immutable until the next snowfall.
+   if(!batch.sourceReady){
+    batch.source??=new Float32Array(write.length)
+    batch.mask??=new Uint8Array(positions.count)
+    batch.source.set(write)
+    batch.mask.fill(1,0,mesh.count)
+    batch.sourceReady=true
+   }
+   const {source,mask}=batch
+   let change=false,keep=0
+   for(let i=0,k=0;i<mesh.count;i++,k+=16){
+    let inside=1
+    for(let b=bits;b;b&=b-1){
+     const p=clip.planes[31-Math.clz32(b&-b)],n=p.normal
+     const d=n.x*source[k+12]+n.y*source[k+13]+n.z*source[k+14]+p.constant
+     // Bound each ellipsoid along the current plane normal.
+     if(d<0){
+      const x=n.x*source[k]+n.y*source[k+1]
+      const y=n.x*source[k+4]+n.y*source[k+5],z=n.z*source[k+10]
+      if(d*d>x*x+y*y+z*z+.001){inside=0;break}
+     }
+    }
+    if(inside!==mask[i]){mask[i]=inside;change=true}
+    keep+=inside
+   }
+   meta.sightCount=keep
+   if(change){
+    let front=0,tail=keep*16
+    for(let i=0;i<mesh.count;i++){
+     const target=mask[i]?front:tail
+     for(let j=0;j<16;j++)write[target+j]=source[i*16+j]
+     if(mask[i])front+=16
+     else tail+=16
+    }
+    positions.needsUpdate=true
+   }
+  }
+  if(airborne)grow.project=(camera,height,full)=>{
+   if(previous<=.16)return
+   const view=camera.matrixWorldInverse.elements,f=height*.5*camera.projectionMatrix.elements[5]
+   clip.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+   for(const batch of batches){
+    const {mesh}=batch
+    if(!mesh.visible)continue
+    frame(batch)
+    const {center:p,radius}=mesh.boundingSphere
+    const depth=-(p.x*view[2]+p.y*view[6]+p.z*view[10]+view[14])-radius
+    const px=f/Math.max(1,depth)
+    // Keep detail stable when a station lies near a transition distance.
+    const dense=mesh.geometry===sphere?10:12,coarse=mesh.geometry===far?5.8:5
+    mesh.geometry=full||px>=dense?sphere:px>=coarse?medium:far
+   }
+  }
+  return grow
  }
  function fall(x,y,angle,w){
   add(x,y,elevation(x,y),angle,w,.86,.92)

@@ -111,7 +111,9 @@ function roadPaths(){
   const {kind,width,loose,stone,left,right}=roadProfile(t)
   const walk=kind==='walk'||kind==='cycle',track=loose||t.highway==='track'
   const {major,split,lanes,avenue,w}=renderedRoad(t,width)
-  const fill=track?'#baa88b':stone?'#a29b92':walk?(kind==='cycle'?'#929192':'#bcb4a5'):major?'#76777a':'#858486'
+  // The unsealed end of the Pursikasino causeway has a grey stone crown.
+  const neck=track&&t.highway==='service'&&x0>-3095&&x1< -2914&&y0>2566&&y1<2625
+  const fill=neck?'#928e89':track?'#baa88b':stone?'#a29b92':walk?(kind==='cycle'?'#929192':'#bcb4a5'):major?'#76777a':'#858486'
   const material=track?'#808000':stone||kind==='walk'?'#0f0':'#f00'
   if(t.area==='yes'){paint(3,fill,0,material);continue}
   const shifted=d=>{
@@ -150,7 +152,7 @@ function roadPaths(){
     paint(3,'#bdb7ad',1.73,'#0f0',shifted(side*(w/2+.83)))
    if(avenue)paint(7.5,'#997d70',.94,'#0f0',shifted(w/2+.35))
   }
-  paint(walk?4:6,walk?'#928976':track?'#aa997b':'#b4aea6',w+(walk?.32:.56),'#0f0')
+  paint(walk?4:6,walk?'#928976':neck?'#9a9489':track?'#aa997b':'#b4aea6',w+(walk?.32:.56),'#0f0')
   if(!walk&&!track)paint(6.5,'#615f5d',w+.17,'#f00')
   paint(walk?5:major?7.1:7,fill,w,material)
   if(track&&!walk){
@@ -406,6 +408,36 @@ function roadPaths(){
    layers.push({path,order:13,width:0,color,mask,dash:[],phase:0,x0:b.x-27,x1:b.x+27,y0:b.y-27,y1:b.y+27})
   }
  }
+ // Kalliokatu footway to the maritime school steps. Draw the stone
+ // edging on the same road canvas at every zoom, including under snow.
+ {
+  const approach=new Path2D(),court=new Path2D()
+  approach.moveTo(-907.23,61.05);approach.lineTo(-909.34,40.71)
+  court.moveTo(-913.71,42.71);court.lineTo(-913.89,37.18)
+  court.lineTo(-906.36,36.37);court.lineTo(-905.46,41.85);court.closePath()
+  const paving={order:7.35,color:'#a09c91',width:0,path:court,mask:'#000',dash:[],phase:0,x0:-916,x1:-902,y0:35,y1:63}
+  layers.push(paving,{...paving,path:approach,width:3.34,color:'#877f77'},
+   {...paving,path:approach,width:2.86,color:'#b7b2a5',order:7.36})
+ }
+ // Pursikasino. The access road opens out into a single gravel yard.
+ // Bake into both road passes to keep the shore clear of decal seams.
+ {
+  const edge=(color,points,width=0,order=7.6)=>{
+   const path=new Path2D()
+   for(const p of points)path.lineTo(...p)
+   if(!width)path.closePath()
+   layers.push({path,order,width,color,mask:'#000',dash:[],phase:0,x0:-3416,x1:-3134,y0:2466,y1:2655})
+  }
+  edge('#879352',[[-3244,2606],[-3249,2627],[-3240,2638],[-3211,2649],[-3193,2626],[-3180,2612],[-3154,2581],[-3160,2563],[-3205,2567],[-3233,2590]])
+  edge('#7f914f',[[-3406,2627],[-3368,2637],[-3319,2639],[-3286,2617],[-3291,2592],[-3279,2584],[-3283,2561],[-3350,2588],[-3387,2608]])
+  edge('#ab9c8a',[[-3281,2554],[-3274,2551],[-3223,2549],[-3220,2537],[-3211,2535],[-3207,2548],[-3166,2542],[-3163,2531],[-3152,2530],[-3151,2559],[-3174,2564],[-3227,2575],[-3277,2574]])
+  edge('#9e9890',[[-3290,2609],[-3281,2588],[-3280,2581],[-3284,2562],[-3281,2557],[-3241,2552],[-3195,2554],[-3157,2547],[-3148,2554],[-3152,2560],[-3216,2571],[-3226,2577],[-3231,2602],[-3240,2606],[-3261,2609]])
+  edge('#95918b',[[-3275,2559],[-3271,2577],[-3267,2593],[-3270,2607]],5,7.66)
+  edge('#96928c',[[-3274,2569],[-3255,2569],[-3215,2564],[-3155,2556]],6.5,7.67)
+  edge('#8e8980',[[-3289,2476],[-3278,2541],[-3275,2557]],11)
+  edge('#a69a87',[[-3289,2477],[-3278,2542],[-3276,2556]],5.8,7.61)
+  edge('#a1937e',[[-3282,2594],[-3315,2599],[-3332,2612],[-3358,2619]],2.3)
+ }
  winter.sort((a,b)=>a.order-b.order)
  layers.sort((a,b)=>a.order-b.order)
  return {layers,winter}
@@ -497,7 +529,7 @@ function pageWorker(){
   self.postMessage({name,x,y,seq,pages,ms:performance.now()-start},pages.filter(Boolean).map(p=>p.data?.buffer||p))
  }
 }
-function groundLOD(image,uniforms,renderer){
+function groundLOD(image,uniforms,renderer,limits){
  const paths=roadPaths()
  let worker,ready=false,serial=0
  const jobs=new Map(),stats={requests:0,applied:0,rejected:0,sync:0,workerMs:0,error:''}
@@ -650,11 +682,11 @@ function groundLOD(image,uniforms,renderer){
    publish(texture,c,pages?.[0])
   }
  }
- level('regional',9000,5200,4050,2340)(-400,200)
+ level('regional',9000,5200,limits?.w??4050,limits?.h??2340)(-400,200)
  // WebKit transfers raw RGBA pages. Limit upload bandwidth while
  // keeping the same world coverage and texel-aligned two-metre steps.
  const rawPages=/Version\/.*Safari/.test(navigator.userAgent)
- const m=rawPages?1408:2112,n=rawPages?1536:2304
+ const m=limits?.mid??(rawPages?1408:2112),n=limits?.near??(rawPages?1536:2304)
  const mid=level('roadMid',1408,1408,m,m),near=level('roadNear',512,512,n,n)
  let wasActive=false
  let started=false

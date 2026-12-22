@@ -52,6 +52,26 @@ function underpassGround(x,y,h){
  }
  return h
 }
+// Pursikasino has one continuous low causeway. The last coordinate
+// per station is the road crown above sea level, in metres.
+const pursiRoad=[[-3267,2571,1.47],[-3258,2573,1.42],[-3224,2568,1.37],[-3192,2564,1.28],[-3155,2557,1.15],[-3130,2557,1.08],[-3110,2562,1.27],[-3093,2569,1.38],[-3085,2571,1.46],[-3077,2572,1.47],[-3067,2572,1.51],[-3052,2570,1.52],[-3038,2569,1.57],[-3020,2571,1.64],[-3012,2574,1.69],[-3003,2579,1.72],[-2993,2584,1.81],[-2980,2591,1.93],[-2969,2598,2.1],[-2956,2606,2.16],[-2942,2614,2.25],[-2930,2618,2.34]]
+// The 2 m water mask nicks the line of parked cars by the outer finger.
+// Share its dry apron with the impact material test on this shore.
+function pursiApron(x,y){
+ return x> -3274&&x< -3150&&y<2574&&y>=2549-(x+3242)*.079
+}
+function pursiGrade(x,y,h){
+ let j=1
+ while(j<pursiRoad.length-1&&pursiRoad[j][0]<x)j++
+ const [u,v,z]=pursiRoad[j-1],[a,b,w]=pursiRoad[j],t=(x-u)/(a-u)
+ const d=Math.abs(y-v-(b-v)*t)*((a-u)/hypot(a-u,b-v))
+ if(d>15)return h
+ const fade=Math.min(1,(x+3267)/13,(-2930-x)/24)
+ const crown=waterZ(x)+z+(w-z)*t
+ const bank=Math.max(0,d-3.1)
+ const grade=Math.max(crown-Math.min(1.7,bank*.32),Math.min(h,crown+.04*bank))
+ return T.MathUtils.lerp(h,grade,fade*(1-T.MathUtils.smoothstep(d,6,15)))
+}
 function elevation(x,y){
  if(typeof regionalHeight==='function'&&(x< -500||x>1300||y< -560||y>560)){
   let h=typeof hinterland==="function"?hinterland(x,y):regionalHeight(x,y)
@@ -60,6 +80,14 @@ function elevation(x,y){
    const row=k=>T.MathUtils.lerp(quayWeights[k],quayWeights[k+1],u%1)
    const fade=Math.min(1,(x+2280)/20,(-1800-x)/20,(y-820)/20,(1500-y)/20)
    h=T.MathUtils.lerp(h,-datum,fade*T.MathUtils.lerp(row(i),row(i+121),v%1)/8)
+  }
+  if(x> -3267&&x< -2930&&y>2535&&y<2640)h=pursiGrade(x,y,h)
+  // The gravel apron inland of the rock edging sits almost level with
+  // the entrance lane. Keep the seaward drop and the low causeway.
+  if(x> -3278&&x< -3148&&y>2542&&y<2578){
+   const stop=2548-(x+3242)*.079
+   const pad=Math.min(x+3278,-3148-x,y-stop,2578-y,Math.abs(y-2572+(x+3258)*.16)+1.4)
+   if(pad>0)h=T.MathUtils.lerp(h,waterZ(x)+1.28-(x+3230)*.0019+(y-2560)*.006,T.MathUtils.smoothstep(pad,0,4))
   }
   const d=shoreDistance(x,y)
   if(d<=0)return waterZ(x)-.27
@@ -105,13 +133,13 @@ function seatObject(g,data){
  }
  g.computeBoundingSphere()
 }
-function siteSurface(overlay=false){
+function siteSurface(overlay=false,scale=1){
  // Rasterize the street and park boundaries once so every surface follows
  // exactly the same terrain triangles, even next to sloping banks.
  const c=document.createElement('canvas')
- c.width=3600;c.height=2240
+ c.width=3600*scale;c.height=2240*scale
  const ctx=c.getContext('2d')
- ctx.setTransform(2,0,0,-2,1000,1120)
+ ctx.setTransform(2*scale,0,0,-2*scale,1000*scale,1120*scale)
  ctx.fillStyle='#879464';ctx.fillRect(-500,-560,1800,1120)
  ctx.fillStyle='#9c998b';ctx.fillRect(-342,-322,722,525)
  for(const [,t,p] of features)if(t.building){
@@ -293,6 +321,7 @@ function finishGround(g){
    p.setZ(i,T.MathUtils.lerp(z,p.getZ(i),T.MathUtils.smoothstep(best,5.7,16)))
    color.setX(i,1-power)
   }
+  if(x< -3150&&pursiApron(x,y))color.setY(i,2)
   if(x< -1753||x>1092||y< -480||y>243)continue
   for(const q of canalBanks){
    if(x<q.left||x>q.right||y<q.bottom||y>q.top)continue
@@ -305,6 +334,114 @@ function finishGround(g){
   }
  }
  g.computeVertexNormals()
+}
+// The central grid, regional tiles and 4 m terrain insets are drawn
+// separately. Normals computed on only one side of a seam pick up the
+// low sun at different angles, most visibly on snow. Share just the
+// open edges once, before the first frame and before any crater cuts.
+function joinGroundLight(tiles){
+ const rims=new Map(),edges=new Map(),seen=new Set()
+ const key=(x,y)=>x*16384+y
+ for(const m of tiles){
+  if(m.userData.regional)continue // distant relief sits below the city
+  const g=m.geometry,{position:p,normal:n}=g.attributes
+  if(!g.index||seen.has(p))continue
+  seen.add(p)
+  // Spatial batches share the complete index and vertex attributes.
+  // Interior grid samples meet six triangles. Replaced cells can also
+  // leave unused samples, which must not contribute a zero vector.
+  const uses=new Uint8Array(p.count),ix=g.index.array
+  for(let i=0;i<ix.length;i++)uses[ix[i]]++
+  for(let j=0;j<p.count;j++){
+   if(!uses[j]||uses[j]>=6)continue
+   const x=p.getX(j),y=p.getY(j)
+   if(x%2||y%2)continue
+   const id=key(x,y)
+   let r=rims.get(id)
+   if(!r){r={x,y,z:p.getZ(j),normal:new T.Vector3(),refs:[]};rims.set(id,r)}
+   r.normal.x+=n.getX(j);r.normal.y+=n.getY(j);r.normal.z+=n.getZ(j)
+   r.refs.push(n,j)
+  }
+ }
+ for(const r of rims.values())r.normal.normalize()
+ for(const point of rims.values()){
+  const {x,y,normal,refs}=point
+  if(refs.length===2){
+   // A fine vertex on an unsplit coarse edge has no twin. Match the
+   // same interpolation the rasterizer uses between its two ends.
+   const step=x%4||y%4?4:20
+   if(!!(x%step)===!!(y%step)||x===-4900||x===4100||y===-2400||y===2800)continue
+   const l=Math.floor(x/step)*step,b=Math.floor(y/step)*step
+   const a=rims.get(key(l,b)),c=rims.get(key(x===l?x:l+step,y===b?y:b+step))
+   if(!a||!c||a.refs.length<4||c.refs.length<4)continue
+   const u=(x-l)+(y-b)
+   normal.lerpVectors(a.normal,c.normal,u/step).normalize()
+   if(step===20){
+    const id=key((a.x+c.x)*.5,(a.y+c.y)*.5)
+    let rim=edges.get(id)
+    if(!rim){rim=[];edges.set(id,rim)}
+    rim[u/4-1]=point
+   }
+  }
+  for(let i=0;i<refs.length;i+=2)refs[i].setXYZ(refs[i+1],normal.x,normal.y,normal.z)
+ }
+ stitchGroundEdges(tiles,edges,key)
+}
+// Fine edges can end halfway along a 20 m triangle. Even perfectly
+// collinear samples leave bright pinholes after projection. Split only
+// the touching coarse faces. Keep the 4 m vertices and original winding.
+function stitchGroundEdges(tiles,edges,key){
+ for(const {geometry:g,userData} of tiles){
+  if(userData.regional||g.parameters?.widthSegments!==30)continue
+  const {position:p,normal:n}=g.attributes,src=g.index.array
+  const extra=[],index=[]
+  function triangle(a,b,c){
+   for(let j=0;j<3;j++){
+    if(a>=p.count||b>=p.count){const t=a;a=b;b=c;c=t;continue}
+    const dx=p.getX(b)-p.getX(a),dy=p.getY(b)-p.getY(a)
+    if((!dx&&Math.abs(dy)===20||!dy&&Math.abs(dx)===20)){
+     const rim=edges.get(key(p.getX(a)+dx*.5,p.getY(a)+dy*.5))
+     if(rim?.filter(Boolean).length===4){
+      // Either edge of a cell may need a split. The new, short edges
+      // terminate the recursion even when two adjacent sides meet.
+      let from=a
+      for(let i=0;i<4;i++){
+       const q=rim[dx+dy>0?i:3-i]
+       let to=q.refs[1]
+       if(q.refs[0]!==n){to=p.count+extra.length;extra.push(q)}
+       triangle(from,to,c)
+       from=to
+      }
+      triangle(from,b,c)
+      return
+     }
+    }
+    const t=a;a=b;b=c;c=t
+   }
+   index.push(a,b,c)
+  }
+  for(let i=0;i<src.length;i+=3)triangle(src[i],src[i+1],src[i+2])
+  if(index.length===src.length)continue
+  if(extra.length){
+   // Border samples in an adjacent tile need local attribute storage.
+   for(const [name,attr] of Object.entries(g.attributes)){
+    const size=attr.itemSize,base=attr.array
+    const a=new base.constructor(base.length+extra.length*size)
+    a.set(base)
+    let off=base.length
+    for(const q of extra){
+     if(name==='position')a.set([q.x,q.y,q.z],off)
+     else if(name==='normal')q.normal.toArray(a,off)
+     else if(name==='kind')a[off]=14
+     else if(name==='color')a.set([1,1,1],off)
+     else if(name==='bakedAO')a[off]=255
+     off+=size
+    }
+    g.setAttribute(name,new T.BufferAttribute(a,size,attr.normalized))
+   }
+  }
+  g.setIndex(index)
+ }
 }
 function terrainMesh(){
  // Sample the original 2 m grid downtown. Decimate only the outer fringe.

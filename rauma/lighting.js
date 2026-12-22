@@ -8,10 +8,11 @@ float sodiumAt(vec2 xy){
 `
 // Use the Lambert material hook. The shadow pass expands lights_fragment_begin first.
 // Fixed fixture anchors in world metres. Bridge lights already include deck height.
-const fixtures=[]
-function luminaire(p,height,absolute=false,power=1){
+const fixtures=[],wallFixtures=[]
+function luminaire(p,height,absolute=false,power=1,owner){
+ if(owner!==undefined)wallFixtures.push([owner,fixtures.length,power])
  const [x,y,z]=p
- fixtures.push([x,y,z+(absolute?0:elevation(x,y)),height,power])
+ return fixtures.push([x,y,z+(absolute?0:elevation(x,y)),height,power])-1
 }
 // Finnish local time. Each threshold is the fraction of homes with light.
 // The solar night factor still keeps the lights subdued in daylight.
@@ -124,7 +125,7 @@ function occupiedRooms(g,district){
  g.setAttribute('bakedAO',new T.BufferAttribute(bytes,2,true))
 }
 // One transparent draw for all radial glows and camera-facing shafts.
-function lanternBatch(scene,night){
+function lanternBatch(scene,night,sensor=null){
  const pos=[],uv=[],info=[]
  for(const [x,y,z,h,power] of fixtures){
   for(const shaft of [0,1])for(const [u,v] of [[-1,0],[1,0],[1,1],[-1,0],[1,1],[-1,1]]){
@@ -135,7 +136,7 @@ function lanternBatch(scene,night){
  for(const [name,data,size] of [['position',pos,3],['uv',uv,2],['info',info,3]])geo.setAttribute(name,new T.Float32BufferAttribute(data,size))
  const haze={value:0}
  const material=new T.ShaderMaterial({
-  uniforms:{night,haze},transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
+  uniforms:{night,haze,band:sensor||{value:0}},defines:sensor?{GUNSHIP:1}:{},transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
   vertexShader:`
    ${lampZoneGLSL}
    varying float amber;
@@ -156,20 +157,34 @@ function lanternBatch(scene,night){
      strength*=1.-smoothstep(80.,225.,d);
     }else{
      q.y=q.y*2.-1.;
-     p.xy+=q*min(15.,1.52+d*.018);
+     float radius=min(15.,1.52+d*.018);
+     #ifdef GUNSHIP
+      // Fit the billboard above the road, still depth-testing the lamp.
+      // Its maximum descent is radius * projected vertical.
+      float tilt=length(modelViewMatrix[2].xy);
+      float clearance=.82*max(1.,info.y)/max(.08,tilt);
+      float halfFrame=max(1.,-p.z/projectionMatrix[1][1]);
+      radius=min(radius,min(clearance,halfFrame*.16));
+     #endif
+     p.xy+=q*radius;
      p.z+=.105;
     }
     effect=vec2(info.x,strength);
     gl_Position=projectionMatrix*p;
    }`,
   fragmentShader:`
-   uniform float night,haze;
+   uniform float night,haze,band;
    varying float amber;
    varying vec2 q,effect;
    void main(){
     float r=length(q);
     float cone=(1.-smoothstep(.0,1.,abs(q.x)))*(1.-smoothstep(.02,1.,q.y));
     float glow=pow(max(0.,1.-r),3.)*(.70+.29*smoothstep(0.,1.,effect.y))+2.1*(1.-smoothstep(.025,.135,r));
+    #ifdef GUNSHIP
+     // A hot filament has a smaller signature than a visible lamp.
+     float heat=step(.5,band)*(1.-step(2.5,band));
+     glow=mix(glow,.22*pow(max(0.,1.-r),4.)+1.5*(1.-smoothstep(.012,.115,r)),heat);
+    #endif
     float intensity=effect.x>.5?cone*(.21+min(.21,haze*34.)):glow;
     gl_FragColor=vec4(mix(mix(vec3(1.,.35,.065),vec3(1.,.19,.018),amber),mix(vec3(1.,.9,.65),vec3(1.,.48,.11),amber),smoothstep(.6,2.,intensity)),intensity*night*effect.y);
     #include <colorspace_fragment>
@@ -391,10 +406,10 @@ function harbourMaterial(base,data){
   accent=vec3(1.,.96,.89)*mark;
  `:`
   float apron=exp(-.0017*(p.z-5.)*(p.z-5.));
-  float scallop=.5+.5*cos((p.x+43.)*.6628);
+  float scallop=.5+.5*cos((p.x+41.8)*.6471);
   float side=.3+.7*max(0.,dot(roofNormal,normalize(vec3(.78,-.59,.18))));
   wash=vec3(1.,.78,.53)*(.055+apron*(.34+.48*scallop))*side;
-  if(p.x>10.48&&p.x<10.7&&p.y<0.&&p.y> -19.&&p.z>6.&&vColor.b>vColor.r)
+  if(p.x>29.37&&p.x<29.5&&p.y< -12.2&&p.y> -15.95&&p.z>1.&&vColor.b>vColor.r)
    accent=vec3(.68,.53,.29)*step(.34,fract(floor(p.z/6.)*.613+floor(p.y/4.)*.37));
  `
  m.customProgramCacheKey=()=>campus?'campusLighting':lookout?'lookoutLighting':marina?'marinaLighting':span?'spanLighting':tower?'waterTowerLighting':'siloLighting'

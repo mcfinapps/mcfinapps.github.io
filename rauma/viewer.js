@@ -1,4 +1,12 @@
 async function start(){
+const gunshipRequested=new URLSearchParams(location.search).get('game')==='gunship'
+let game=null
+const individualTrees=gunshipRequested&&new URLSearchParams(location.search).get('trees')!=='0'
+const gameScripts=gunshipRequested?Promise.all([...(individualTrees?['gunship-stands','gunship-foliage','gunship-groves','gunship-timber']:[]),'gunship-airframe','gunship-roofs','gunship-skyline','gunship-rauma','gunship-hangar','gunship-workshop','gunship-quality','gunship-culling','gunship-orders','gunship-refuges','gunship-posts','gunship-handling','gunship-blocks','gunship-roads','gunship-roam','gunship-encounters','gunship-flight','gunship-weather','gunship-fracture','gunship-sections','gunship-craters','gunship-tanks','gunship-damage','gunship-plume','gunship-tracks','gunship-music','gunship-recordings','gunship-signals','gunship-fire','gunship-atlas','gunship-navigation','gunship-ice','gunship-spans','gunship-voices','gunship-calls','gunship-crew','gunship-fieldnet','gunship-breach','gunship-radio','gunship-woods','gunship-crowd','gunship-leaps','gunship-arrivals','gunship-lanes','gunship-rescue','gunship-support','gunship-ambush','gunship-merit','gunship-debrief','gunship-infected','gunship-vehicles','gunship-roadside','gunship-harbour','gunship-cranes','gunship-manifest','gunship-campaign','gunship-special','gunship-hunts','gunship-scenery','gunship-chart','gunship-map','gunship-board','gunship-watch','gunship-notes','gunship-journal','gunship-opening','gunship-hud','gunship'].map(script)):null
+const sensorBand=gunshipRequested?{value:0}:null
+const iceMask=gunshipRequested?{value:null}:null,iceDomain=gunshipRequested?{value:new T.Vector3()}:null
+const rescueLight=gunshipRequested?{value:new T.Vector4(0,0,0,0)}:null
+const impactLights=gunshipRequested?{value:Array.from({length:4},()=>new T.Vector4(0,0,0,0))}:null
 const loader=new T.TextureLoader()
 const loadingMaps=Promise.all(['regional-base.jpg','regional-water.png','horizon.jpg','islands.png','outer-height.png'].map(u=>loader.loadAsync(u==="regional-base.jpg"?u+"?v="+versionOf("regional-base.jpg"):u)))
 const {ground:groundPixels,vertex:vertexPixels,shared:regionalPixels,preview}=bootData
@@ -11,42 +19,53 @@ distantAO.needsUpdate=true
 const [gx,gy,gw,gh]=groundBounds
 for(let i=gw;i<groundPixels.length;i++)groundPixels[i]+=groundPixels[i-gw]
 for(let i=0;i<groundPixels.length;i++)groundPixels[i]=255-2*groundPixels[i]
-const groundTexture=new T.DataTexture(groundPixels,gw,gh,T.RedFormat)
+// Pack the woodland floor below downtown AO. A separate sampler would
+// exceed the 16 fragment texture slots on several target GPUs.
+const ah=individualTrees?gh+1044:gh
+const atlasPixels=individualTrees?new Uint8Array(ah*gw):groundPixels
+if(individualTrees)atlasPixels.set(groundPixels)
+const groundTexture=new T.DataTexture(atlasPixels,gw,ah,T.RedFormat)
 groundTexture.minFilter=groundTexture.magFilter=T.LinearFilter
 groundTexture.needsUpdate=true
 const $=id=>document.getElementById(id)
 const renderer=preview.r
 const canvas=renderer.domElement
+if(gunshipRequested)await gameScripts
+const display=gunshipRequested?window.Nightfall.display(renderer):null
 
 renderer.shadowMap.enabled=true
 renderer.shadowMap.type=T.PCFSoftShadowMap
 renderer.shadowMap.autoUpdate=false
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,.16,14500)
+// City vertices and damage already use world coordinates. Leave the root
+// fixed so Three can skip the static tile transforms on each flight frame.
+if(gunshipRequested)scene.matrixAutoUpdate=false
 camera.up.set(0,0,1)
 scene.background=new T.Color()
 scene.fog=new T.FogExp2(0xe4e8eb,.0014)
 const sun=new T.DirectionalLight(),ambient=new T.HemisphereLight()
 ambient.position.set(0,0,1)
 sun.castShadow=true
-sun.shadow.mapSize.set(2048,2048)
+sun.shadow.mapSize.setScalar(display?.shadowSize??2048)
 Object.assign(sun.shadow.camera,{left:-112,right:112,top:112,bottom:-112,near:.1,far:1260})
 sun.shadow.normalBias=.065
 sun.shadow.bias=-.00014
 scene.add(sun,sun.target,ambient)
 const shade=movingShadows(sun,renderer)
 let broadReady=Infinity
-const uniforms={cropTint:{value:new T.Vector3()},homeShare:{value:.125},broadFade:{value:0},coastLight:{value:new T.Vector2()},dayContrast:{value:0},goldenLight:{value:0},roofSheen:{value:1},seconds:{value:0},sunRay:{value:new T.Vector3()},sunPower:{value:0},districtMap:{value:distantAO},glassSky:{value:new T.Color()},coverage:{value:0},night:{value:0},freeze:{value:0},season:{value:0},leafCycle:{value:new T.Vector2()},aoWeight:{value:1},groundAO:{value:groundTexture}}
+const uniforms={fieldLamps:{value:new T.Vector4(1,1,1,1)},cropTint:{value:new T.Vector3()},homeShare:{value:.125},broadFade:{value:0},coastLight:{value:new T.Vector2()},dayContrast:{value:0},goldenLight:{value:0},roofSheen:{value:1},seconds:{value:0},sunRay:{value:new T.Vector3()},sunPower:{value:0},districtMap:{value:distantAO},glassSky:{value:new T.Color()},coverage:{value:0},night:{value:0},freeze:{value:0},season:{value:0},leafCycle:{value:new T.Vector2()},aoWeight:{value:1},groundAO:{value:groundTexture}}
 // Read exactly the same baked visibility in inspection and daylight modes.
 
 const [regional,sea,outerMap,isles,relief]=await loadingMaps
+if(display){display.mask(sea);display.mask(isles)}
 outerMap.colorSpace=T.SRGBColorSpace
 Object.assign(uniforms,{outerMap:{value:outerMap},isles:{value:isles},airColor:{value:scene.background}})
 uniforms.roadFocus={value:new T.Vector2()}
-const refreshRoads=groundLOD(regional.image,uniforms,renderer)
+const refreshRoads=groundLOD(regional.image,uniforms,renderer,display?.textures)
 uniforms.sea={value:sea};uniforms.satellite={value:true}
 $('reflections').onchange=()=>uniforms.roofSheen.value=+$('reflections').checked
 $('satellite').onchange=()=>uniforms.satellite.value=$('satellite').checked
-uniforms.site={value:siteSurface()}
+uniforms.site={value:siteSurface(false,display?.textures.scale)}
 uniforms.routes={value:false}
 $('routes').onchange=()=>{
  const enabled=$('routes').checked
@@ -76,7 +95,7 @@ const readAO=`
   return max(mask,1.-smoothstep(.012,.029+aa.y,abs(openingUV.y-bar)));
  }
  float readVisibility(vec3 position, float baked, float kind){
-  float v=abs(kind-4.)<.1 ? baked*texture2D(groundAO,(position.xy-vec2(${gx.toFixed(1)},${gy.toFixed(1)}))*2./vec2(${gw}.0,${gh}.0)).r : baked;
+  float v=abs(kind-4.)<.1 ? baked*texture2D(groundAO,min((position.xy-vec2(${gx.toFixed(1)},${gy.toFixed(1)}))*2.,vec2(${gw}.0,${gh-1}.5))/vec2(${gw}.0,${ah}.0)).r : baked;
   if(abs(kind-4.)<.1||(abs(kind-14.)<.1&&abs(position.x+400.)<4500.&&abs(position.y-200.)<2600.))
    v*=mix(1.,texture2D(districtMap,(position.xy+vec2(4900.,2400.))/vec2(9000.,5200.)).r,broadFade);
   if(kind>=20.&&kind<=26.)v*=mix(.72,1.,frameMask(kind));
@@ -109,10 +128,8 @@ const clay=new T.ShaderMaterial({
  }`
 })
 const mat=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
-mat.onBeforeCompile=s=>{
- shade.patch(s)
- Object.assign(s.uniforms,uniforms)
- const plough=`
+if(individualTrees)uniforms.groveCenter={value:new T.Vector2()}
+const plough=`
  uniform vec2 roadMidCenter,roadNearCenter,roadFocus;
  float roadWeight(vec2 p,float a,float b){
   vec2 d=abs(p-roadFocus);
@@ -127,22 +144,72 @@ mat.onBeforeCompile=s=>{
   return mix(texture2D(roadMidSnow,m+.5).rgb*fade,texture2D(roadNearSnow,n+.5).rgb,roadWeight(p,112.,188.));
  }
  `
- const vary=plough+'varying float roomSeed; varying vec3 roofNormal; varying float visibilityAO; varying vec3 worldP; varying float surface; varying float slope;\n'
+// A clipped impact decal must move by the interpolated snow height at the
+// three ORIGINAL triangle corners. Sampling drift at the clipped point
+// instead can leave a scar buried in snow or floating over a ploughed road.
+function snowContact(shader){
+ Object.assign(shader.uniforms,uniforms)
+ shader.vertexShader=plough+`
+ uniform float coverage;
+ attribute vec3 snowA, snowB, snowC;
+ float offsetAt(vec3 v){
+  if(v.z<=0.)return -v.z;
+  return v.z*(1.-.78*wearAt(v.xy).r);
+ }
+ `+shader.vertexShader.replace('#include <begin_vertex>',`
+ #include <begin_vertex>
+ if(coverage>0.)transformed.z+=coverage*coverage*(offsetAt(snowA)+offsetAt(snowB)+offsetAt(snowC));
+ `)
+}
+mat.onBeforeCompile=s=>{
+ shade.patch(s)
+ Object.assign(s.uniforms,uniforms)
+ // Only pure downtown tiles have a constant material ID. Keep the regional
+ // ground ID interpolated so shoreline derivatives and reflections match.
+ const vary=plough+`varying float roomSeed; varying vec3 roofNormal; varying float visibilityAO; varying vec3 worldP;
+ #if defined(NF_GROUND) && NF_GROUND == 4
+  #define NF_DOWNTOWN
+  const float surface=4.;
+ #else
+  varying float surface;
+ #endif
+ varying float slope;
+ `
  s.vertexShader=vary+'varying vec2 openingUV; uniform float coverage; attribute vec2 bakedAO; attribute float kind;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
  openingUV=uv;
- if(kind==4.||kind==14.){
+ #ifndef NF_FACADE
+ #ifndef NF_DOWNTOWN
+ if(kind==4.||kind==14.)
+ #endif
+ {
   float drift=.19+.042*sin(position.x*.83+sin(position.y))+.03*cos(position.y*1.14);
   if(coverage>0.)drift*=1.-.78*wearAt(position.xy).r;
   transformed.z+=drift*coverage*coverage;
  }
+ #ifndef NF_DOWNTOWN
  // Keep the compacted track bed just above drifting terrain snow.
  if(kind>=61.&&kind<=63.)transformed.z+=.15*coverage*coverage;
  if(kind==8.||kind==53.)transformed.z+=.19*coverage*coverage*smoothstep(-.1,.64,normal.z);
+ #endif
+ #endif
  roofNormal=normal;visibilityAO=bakedAO.x; roomSeed=bakedAO.y; worldP=position;
  #ifdef USE_INSTANCING
   #ifdef USE_INSTANCING_COLOR
    // Instance paint belongs to the body only.
    if(kind==71.)vColor.rgb=color.rgb;
+   // Ruined cars use the vehicle instance colour slot as a damage flag,
+   // elapsed oxidation and stable variation. Fold the cabin, kill lights
+   // and expose rusty plate without adding a mesh or a texture sample.
+   if((kind==70.||kind==71.)&&instanceColor.r<0.){
+    float age=instanceColor.g,seed=instanceColor.b;
+    float dent=fract(dot(position.xy,vec2(.293,.142))+seed);
+    float h=max(0.,position.z-.59);
+    transformed.z-=h*(.40+.44*dent);
+    transformed.y+=h*(seed-.5)*.51;
+    vec3 coal=vec3(.014,.013,.012)*(.75+.56*dent);
+    vec3 scale=mix(vec3(.048,.020,.013),vec3(.235,.069,.023),dent*.72+seed*.28);
+    vColor.rgb=kind==71.?coal*.63:mix(coal,scale,age*(.57+.39*dent));
+   }
    // Forest palette red channel identifies spruce, pine and birch in linear RGB.
    if(kind==45.){
     roomSeed=instanceColor.r<.06?0.:.55+instanceColor.r;
@@ -159,8 +226,14 @@ mat.onBeforeCompile=s=>{
   #endif
   worldP=(instanceMatrix*vec4(transformed,1.)).xyz;
  #endif
- surface=kind==53.?8.:kind; if(kind==53.)roomSeed=-1.; slope=abs(normal.z);`)
- s.fragmentShader=vary+readAO+lampZoneGLSL+snowFieldGLSL+`uniform vec2 coastLight; uniform float seconds,sunPower,roofSheen,goldenLight,dayContrast; uniform vec3 sunRay,airColor; uniform sampler2D outerMap,isles,site,regional,sea,roadMid,roadNear,roadMaterial;
+ #ifdef NF_FACADE
+  surface=kind;
+ #elif !defined(NF_DOWNTOWN)
+  surface=kind==53.?8.:kind;
+  if(kind==53.)roomSeed=-1.;
+ #endif
+ slope=abs(normal.z);`)
+ s.fragmentShader=vary+readAO+lampZoneGLSL+snowFieldGLSL+`uniform vec4 fieldLamps; uniform vec2 coastLight; uniform float seconds,sunPower,roofSheen,goldenLight,dayContrast; uniform vec3 sunRay,airColor; uniform sampler2D outerMap,isles,site,regional,sea,roadMid,roadNear,roadMaterial;
 
  uniform vec3 cropTint;
  float fieldWeight=0.;
@@ -197,6 +270,9 @@ mat.onBeforeCompile=s=>{
  vec2 pos=worldP.xy;
  float z=worldP.z;
  float noise=hash2(floor(pos*3.));
+ // The shared material can also be used for roads, trees and railways.
+ #ifndef NF_GROUND
+ #ifndef NF_FACADE
  if(abs(surface-43.)<.1){
   float grain=(frostNoise(pos*23.)-.5)*(1.-smoothstep(.035,.2,length(fwidth(pos))));
   diffuseColor.rgb*=1.+.19*(frostNoise(pos*.68)+.4*frostNoise(pos*2.7)-.7)+.32*grain;
@@ -207,6 +283,7 @@ mat.onBeforeCompile=s=>{
   if(surface<41.5)p.x+=.5*mod(floor(p.y),2.);
   diffuseColor.rgb*=(.87+.2*frostHash(floor(p)))*(1.-.26*max(seam(p.x),seam(p.y)));
  }
+ #endif
  if(surface>45.5&&surface<50.5){
   float u=dot(pos,vec2(-roofNormal.y,roofNormal.x));
   if(surface<46.5)diffuseColor.rgb*=1.-.13*max(seam(u/3.6),seam(z/3.04));
@@ -242,10 +319,12 @@ mat.onBeforeCompile=s=>{
   diffuseColor.rgb*=1.+.19*exposed+.095*finish;
   if(slope>.9999)diffuseColor.rgb*=1.-.065*fine*max(seam(pos.x*.22),seam(pos.y*.34));
  }
+ #endif
  float skyAccess=readVisibility(worldP,visibilityAO,surface);
  float litter=leafCycle.x*(1.-coverage);
  vec2 regionUV=(pos+vec2(4900.,2400.))/vec2(9000.,5200.);
  bool offshore=false;
+ #ifndef NF_FACADE
  if(abs(surface-14.)<.1){
   vec2 wideUV=(pos+vec2(10000.,7600.))/vec2(19000.,16000.);
   vec2 edge=abs(pos-vec2(-400.,200.))-vec2(4500.,2600.);
@@ -290,7 +369,9 @@ mat.onBeforeCompile=s=>{
   diffuseColor.rgb*=1.-edgeBand*(.25+.17*rock);
   // The canal has its own reflective polygon. Never paint a second
   // strip of sea on the sloping terrain just outside it.
-  mask*=vColor.g;
+  // Values under one soften a riverbank. Values above one mask dry
+  // harbour fill without tinting its parking surface like a riverbank.
+  mask*=1.-abs(vColor.g-1.);
   offshore=mask>.48;
   diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.034,.116,.14),vec3(.086,.192,.162),edgeBand*(.79+.27*rock)),smoothstep(.38,.6,mask));
   if(pos.x>1180.&&pos.x<2070.&&pos.y> -950.&&pos.y<158.){
@@ -381,6 +462,7 @@ mat.onBeforeCompile=s=>{
   cycle*=.55+.45*smoothstep(edge-3.,edge+1.,across);
   diffuseColor.rgb=mix(diffuseColor.rgb,cycle,under);
  }
+ #ifndef NF_GROUND
  if(abs(surface-51.)<.1){
   vec2 q=pos+z*vec2(.13,-.09);
   float grain=frostNoise(q*4.2+z*.92);
@@ -417,16 +499,32 @@ mat.onBeforeCompile=s=>{
    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.082,.097,.083),broad*leafCycle.y);
   #endif
  }
+ #endif
+ #endif
  if(abs(surface-11.)<.1){
   float u=dot(pos,vec2(-roofNormal.y,roofNormal.x))*.8;
   diffuseColor.rgb*=.91+.18*hash2(vec2(floor(u+.5),2.))+.16*seam(u)+.04*noise;
  }
+ #ifndef NF_FACADE
  if((abs(surface-4.)<.1||abs(surface-14.)<.1)&&vColor.g<1.){
   vec3 edging=mix(vec3(.132,.126,.112),vec3(.18,.191,.11),frostNoise(pos*.42));
   diffuseColor.rgb=mix(edging,diffuseColor.rgb,max(vColor.g,coverage));
  }
+ #endif
  vec3 reflectedWater=vec3(0.);
- if((offshore||abs(surface-7.)<.1)&&freeze<1.){
+ float localFreeze=freeze;
+ #if defined(NIGHTFALL) && !defined(SHOP_FRONT)
+ float fracture=0.;
+ if(freeze>.1&&iceDomain.z>0.&&(offshore||abs(surface-7.)<.1)){
+  vec2 uvIce=(worldP.xy-iceDomain.xy)*iceDomain.z;
+  if(max(abs(uvIce.x),abs(uvIce.y))<.5){
+   fracture=texture2D(iceMask,uvIce+.5).r;
+   localFreeze*=1.-smoothstep(.59,.87,fracture);
+  }
+ }
+ #endif
+ #if !defined(NF_FACADE) && (!defined(NF_GROUND) || NF_GROUND != 4)
+ if((offshore||abs(surface-7.)<.1)&&localFreeze<1.){
   float fetchScale=offshore?1.:.53;
   vec2 p=pos/(offshore?1.:.55);
   float secondsWave=seconds*(offshore?.87:.5);
@@ -439,6 +537,19 @@ mat.onBeforeCompile=s=>{
   float resolved=1.-smoothstep(.42,2.4,pixel);
   float a=dot(p,vec2(.92,.47))+4.1*wave+1.9*broken+secondsWave;
   float b=dot(p,vec2(-.61,1.53))+2.3*wave-3.7*broken-secondsWave*1.17;
+  #ifdef NIGHTFALL
+  // At grazing angles the high octaves disappear long before the two
+  // carrier waves. Break the residual stripes with slower moving swells.
+  vec2 ocean=mat2(.91,.42,-.42,.91)*pos;
+  float roll=frostNoise(ocean*vec2(.047,.031)+vec2(.032,-.023)*secondsWave)-.5;
+  float crest=frostNoise(ocean*vec2(.069,.145)-vec2(.048,.015)*secondsWave)-.5;
+  float mid=smoothstep(.16,1.05,pixel);
+  a+=(3.3*roll+3.1*crest)*(.5+mid);
+  b+=(7.2*roll-5.3*crest)*(.65+mid);
+  resolved*=1.-.81*smoothstep(.32,1.78,pixel);
+  wave+=.39*roll+.13*crest;
+  broken+=.31*crest;
+  #endif
   float chop=(sin(a*4.3+b)+sin(b*5.2-a))*(1.-smoothstep(.06,.68,pixel));
   vec3 n=normalize(vec3(fetchScale*resolved*vec2(.056*cos(a)+.045*chop,.094*cos(b)+.03*chop),1.));
   // Separate world-anchored wave fields. Blend slopes, never stretch UVs
@@ -462,6 +573,10 @@ mat.onBeforeCompile=s=>{
    chop=mix(chop,ripple*.45,nearby);
    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.041,.135,.158),nearby);
   }
+  #ifdef NIGHTFALL
+  n.xy+=.016*vec2(crest+roll,roll-crest)*(1.-smoothstep(3.,11.,pixel));
+  n=normalize(n);
+  #endif
   // The sheltered lake has a smaller fetch than the open sea.
   if(offshore&&pos.x>1180.&&pos.x<2070.&&pos.y> -950.&&pos.y<158.){
    n=normalize(vec3(n.xy*.36,n.z));
@@ -497,19 +612,32 @@ mat.onBeforeCompile=s=>{
    reflectedWater+=night*vec3(1.,.45,.16)*(nearGlow+.48*farGlow)*(.24+.53*wave+.11*chop);
   }
  }
- if((offshore||abs(surface-7.)<.1)&&freeze>0.){
+ if((offshore||abs(surface-7.)<.1)&&localFreeze>0.){
   float drift=frostNoise(pos*vec2(.035,.12))-.5;
   float dust=smoothstep(.0,.94,coverage*(.96+.27*drift));
   vec3 ice=mix(vec3(.30,.46,.56),vec3(.69,.81,.92),dust);
-  diffuseColor.rgb=mix(diffuseColor.rgb,ice*(1.+.082*drift),freeze);
-  reflectedWater*=1.-freeze;
+  diffuseColor.rgb=mix(diffuseColor.rgb,ice*(1.+.082*drift),localFreeze);
+  reflectedWater*=1.-localFreeze;
  }
+ #if defined(NIGHTFALL) && !defined(SHOP_FRONT)
+ if(fracture>0.){
+   float cavity=smoothstep(.57,.84,fracture);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.025,.079,.102),.74*cavity);
+   reflectedWater*=1.-.78*cavity;
+   diffuseColor.rgb*=1.-.46*smoothstep(.05,.19,fracture)*(1.-smoothstep(.22,.37,fracture));
+   diffuseColor.rgb+=vec3(.42,.54,.67)*smoothstep(.31,.53,fracture)*(1.-cavity);
+  }
+  #endif
+ #endif
+ #ifndef NF_GROUND
  if(surface>5.5&&surface<6.5){
  vec2 p=vec2((pos.x+pos.y)*1.6,z*2.7);
  p.x+=.5*floor(p.y+.5);
  diffuseColor.rgb*=.66+.63*hash2(floor(p+.5))+.28*max(seam(p.x),seam(p.y));
  }
  if(abs(surface-5.)<.1)diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.39,.19,.055),season);
+ #endif
+ #if !defined(NF_GROUND) && !defined(NF_FACADE)
  bool broadleaf=abs(surface-8.)<.1&&roomSeed>=0.;
  #ifdef USE_INSTANCING
   if(abs(surface-45.)<.1&&roomSeed>.5)broadleaf=true;
@@ -556,6 +684,34 @@ mat.onBeforeCompile=s=>{
   #endif
   diffuseColor.rgb*=mix(vec3(1.),vec3(.69,.78,.72)*(1.+.55*mottling),dayContrast);
  }
+ #endif
+ #ifdef NIGHTFALL
+ // An analytically filtered row of windows per storey. Fade towards
+ // the area average as a pane becomes smaller than a screen pixel.
+ float distantLamp=0.;
+ #ifndef NF_GROUND
+ if(surface>79.5&&surface<81.5){
+  bool hall=surface>80.5;
+  vec2 rim=vec2(.5,hall?.68:.53);
+  vec2 halfPane=hall?vec2(.36,.085):vec2(.225,.227);
+  vec2 pitch=max(fwidth(openingUV),vec2(.009));
+  vec2 aperture=vec2(1.)-smoothstep(halfPane-.52*pitch,halfPane+.52*pitch,abs(fract(openingUV)-rim));
+  vec2 pane=mix(aperture,halfPane*2.,smoothstep(vec2(.44),vec2(1.),pitch));
+  // Quantise the building seed BEFORE hashing. A one-ulp interpolation
+  // difference otherwise flips an entire room during a moving shot.
+  float room=floor(roomSeed*255.+.5);
+  float lit=hash2(floor(openingUV)+vec2(room,room*3.));
+  float unresolved=smoothstep(.35,1.1,max(pitch.x,pitch.y));
+  float glass=pane.x*pane.y*step(.0001,openingUV.x)*step(.0,openingUV.y);
+  // Below a pixel per window show the building's average light level.
+  // Keep different buildings distinct even in the far field.
+  float share=clamp(homeShare*(.68+.64*fract(room*.618034)),.0,1.);
+  distantLamp=glass*mix(smoothstep(lit-.04,lit+.04,homeShare),share,unresolved)*(hall?.19:.36);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.078,.103,.119)*(.53+.58*lit),glass);
+  diffuseColor.rgb*=.72+.28*smoothstep(-.03,.3,openingUV.y);
+ }
+ #endif
+ #endif
  if(surface>=20.&&surface<=26.){
   float frame=frameMask(surface);
   vec3 pane=diffuseColor.rgb*(.62+.42*openingUV.y);
@@ -572,16 +728,21 @@ mat.onBeforeCompile=s=>{
  if(coverage>0. && slope>.22){
   float spread=1.;
   if(coverage<.999){
-   float threshold=snowField(pos);
-   float softness=.025+min(.19,.20*length(fwidth(pos)));
-   spread=smoothstep(threshold-softness,threshold+softness,coverage);
+   // A translucent base coat stays visible between wind-deposited
+   // pockets. Larger, softer drifts also keep oblique roofs legible.
+   float threshold=snowField(pos*.63);
+   float softness=.115+min(.16,.18*length(fwidth(pos)));
+   float drift=smoothstep(threshold-softness,threshold+softness,coverage);
+   spread=mix(coverage,drift,.46);
   }
   mask=smoothstep(.22,.85,slope)*spread;
  }
+ #ifndef NF_FACADE
  if((abs(surface-8.)<.1||abs(surface-45.)<.1) && coverage>0.){
   float clump=frostNoise(pos*.95+z*.46);
   float exposed=roofNormal.z+.43*(clump-.5);
-  mask=smoothstep(.13,.74,exposed)*smoothstep(.0,.32,coverage-.78*snowField(pos+z*.27));
+  float dust=smoothstep(.0,.32,coverage-.78*snowField(pos+z*.27));
+  mask=smoothstep(.13,.74,exposed)*mix(coverage,dust,.65+.35*smoothstep(.78,1.,coverage));
  }
  // Traffic clears the running surfaces but leaves dusty ties and packed ballast.
  if(surface>60.5&&surface<63.5&&coverage>0.){
@@ -591,8 +752,12 @@ mat.onBeforeCompile=s=>{
    diffuseColor.rgb*=1.-.77*coverage;
   }else mask*=surface<61.5?.14+.21*dust:.50+.32*dust;
  }
+ #endif
  mask*=smoothstep(0.,.16,coverage);
+ // The impact exposes dark concrete and scatters most of the snow.
+ if(abs(surface-92.)<.1)mask*=.22;
  vec3 snowTint=vec3(.88,.93,1.);
+ #ifndef NF_FACADE
  if(mask>0. && (abs(surface-4.)<.1||abs(surface-14.)<.1||(surface>40.5&&surface<44.5))){
   float grit=frostNoise(pos*3.2);
   vec2 wear=wearAt(pos+.09*(grit-.5)).rg;
@@ -602,6 +767,42 @@ mat.onBeforeCompile=s=>{
   snowTint*=1.-.09*rut;
   mask*=1.-.14*wear.r-.11*wear.g-rut*(.13+.09*grit);
  }
+ #if defined(NIGHTFALL) && !defined(SHOP_FRONT)
+ // Excavation on a ground patch shares the standard city's material.
+ // Vary the exposed rim in the soil instead of switching whole faces.
+ if(vColor.b>1.001&&(abs(surface-4.)<.1||abs(surface-14.)<.1)){
+  float cut=vColor.b-1.;
+  float grit=frostNoise(pos*1.6)*.69+frostNoise(pos*.44)*.31;
+  vec2 scar=openingUV;
+  float grain=mix(hash2(floor(pos*7.)),.5,smoothstep(.13,.5,length(fwidth(pos))));
+  float paved=smoothstep(-.049,.049,scar.y);
+  scar.y=max(0.,abs(scar.y)-.05);
+  float soil=smoothstep(.035,.78,cut*(1.+(grit-.5)*.85)+scar.y*(grain-.4)*.26);
+  vec3 tone=mix(vec3(.048,.029,.019),vec3(.211,.132,.072),grit);
+  tone=mix(tone,vec3(.88,.81,.76)*(.024+.105*grit),paved);
+  tone*=1.-.78*scar.x;
+  tone*=.88+.20*grain+.55*scar.y*grain;
+  diffuseColor.rgb=mix(diffuseColor.rgb,tone,soil);
+  diffuseColor.rgb*=1.-.53*scar.y*smoothstep(.76,.92,grain);
+  mask*=1.-.97*soil;
+  skyAccess*=1.-.37*scar.x;
+ }
+ #endif
+ ${individualTrees?`
+ if(!offshore&&(abs(surface-4.)<.1||abs(surface-14.)<.1)){
+  vec2 rootCell=clamp(regionUV*vec2(1800.,1040.),vec2(0.),vec2(1800.,1040.));
+  float floorMask=texture2D(groundAO,(rootCell+vec2(.5,${gh+1}.5))/vec2(${gw}.0,${ah}.0)).r;
+  float floorShade=smoothstep(.03,.81,floorMask);
+  // A hint of regeneration and moss, also in the gaps between crowns.
+  // Leave the actual road paint and the field markings readable.
+  float fleck=frostNoise(pos*.32);
+  float veil=floorShade*clamp(.65+.47*fleck,0.,1.);
+  vec3 moss=mix(vec3(.064,.094,.035),vec3(.118,.164,.060),fleck);
+  diffuseColor.rgb=mix(diffuseColor.rgb,moss,veil*.66);
+  skyAccess*=1.-veil*.36;
+  snowTint*=1.-veil*.115;
+ }`:''}
+ #endif
  if(!offshore&&abs(surface-7.)>.1)diffuseColor.rgb=mix(diffuseColor.rgb,snowTint,mask);
  `).replace('#include <aomap_fragment>',`#include <aomap_fragment>
  // On large flat caps a dark parapet sample spans the entire triangle.
@@ -612,6 +813,7 @@ mat.onBeforeCompile=s=>{
  // Warm vertical faces only where the shadowed direct sun reaches them.
  reflectedLight.directDiffuse*=1.+goldenLight*(1.-smoothstep(.05,.55,slope))*.115;
  // Reuse shadowed Lambert irradiance for a broad painted-metal glint.
+ #ifndef NF_GROUND
  if(roofSheen>.5 && abs(surface-2.)<.1 && slope>.35 && mask<1.){
   vec3 nRoof=normalize(roofNormal)*sign(roofNormal.z);
   vec3 eyeRoof=normalize(cameraPosition-worldP);
@@ -627,10 +829,14 @@ mat.onBeforeCompile=s=>{
   sheen+=incident*((.42+.18*dayContrast)*glint/max(.18,dot(nRoof,sunRay)));
   reflectedLight.directDiffuse+=sheen*metal*(1.-mask)*visibilityAO;
  }
+ #endif
  `).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+ #ifndef NF_FACADE
  if(night>.001 && (abs(surface-4.)<.1||abs(surface-14.)<.1||(surface>40.5&&surface<44.5))){
   float poolLight=wearAt(worldP.xy).b;
-  #ifndef SHOP_FRONT
+  // The gunship stays in a tight orbit. Its ice mask occupies the sixteenth
+  // texture unit used for crossfading distant lamp pools in the city demo.
+  #if !defined(SHOP_FRONT) && !defined(NIGHTFALL)
   if(poolBlend<1.){
    vec2 oldUV=(worldP.xy-previousCenter)/1408.;
    float oldLight=texture2D(previousWear,oldUV+.5).b*(1.-smoothstep(.32,.49,max(abs(oldUV.x),abs(oldUV.y))));
@@ -640,10 +846,19 @@ mat.onBeforeCompile=s=>{
   poolLight*=1.-smoothstep(115.,435.,distance(cameraPosition,worldP.xyz));
   totalEmissiveRadiance+=mix(vec3(1.,.52,.17),vec3(1.1,.29,.035),sodiumAt(worldP.xy))*poolLight*night*(.71+.34*coverage);
  }
+ #endif
  if(night>.001){
   if(abs(surface-76.)<.1)totalEmissiveRadiance+=.7*night*vec3(2.4,2.55,2.7);
-  if(abs(surface-14.)<.1||abs(surface-4.)<.1)
-   totalEmissiveRadiance+=night*(1.-vColor.r)*(.016+.72*diffuseColor.rgb)*vec3(.92,.98,1.);
+  #ifndef NF_FACADE
+  if((abs(surface-14.)<.1||abs(surface-4.)<.1)&&vColor.r<1.){
+   // The baked red mask is the light footprint of the four stadium masts.
+   // Preserve it at full power and dim predominantly the affected corner.
+   vec2 local=mat2(.99756,-.06976,.06976,.99756)*(pos-vec2(-432.,-782.));
+   vec2 w=clamp(.5+local/vec2(165.,112.),vec2(.17),vec2(.83));
+   float spill=mix(mix(fieldLamps.x,fieldLamps.y,w.y),mix(fieldLamps.z,fieldLamps.w,w.y),w.x);
+   totalEmissiveRadiance+=night*(1.-vColor.r)*spill*(.016+.72*diffuseColor.rgb)*vec3(.92,.98,1.);
+  }
+  #endif
   // Warm scalloped facade washes on civic, university and retail frontages.
   if(surface<.1&&slope<.3){
    float civic=max(1.-smoothstep(27.,48.,length(pos-vec2(-379.,67.))),
@@ -657,6 +872,9 @@ mat.onBeforeCompile=s=>{
    }
   }
  }
+ #ifdef NIGHTFALL
+ totalEmissiveRadiance+=vec3(1.,.61,.26)*distantLamp*night;
+ #endif
  totalEmissiveRadiance+=reflectedWater;
  float code=floor(roomSeed*65535.+.5);
  float stableSeed=floor(code/256.)/255.;
@@ -689,8 +907,77 @@ mat.onBeforeCompile=s=>{
  float rim=smoothstep(.35,.98,outside);
  float aerial=smoothstep(3400.,9100.,length(worldP.xy-cameraPosition.xy));
  gl_FragColor.rgb=mix(gl_FragColor.rgb,linearToOutputTexel(vec4(airColor,1.)).rgb,max(rim,aerial));`)
+ if(gunshipRequested){
+  s.uniforms.impactLights=impactLights;s.uniforms.rescueLight=rescueLight
+  s.uniforms.iceMask=iceMask;s.uniforms.iceDomain=iceDomain
+  s.uniforms.sensorBand=sensorBand
+  s.fragmentShader='#define NIGHTFALL\nuniform sampler2D iceMask; uniform float sensorBand; uniform vec3 iceDomain;\n'+s.fragmentShader
+  s.fragmentShader='uniform vec4 impactLights[4],rescueLight;\n'+s.fragmentShader.replace('#include <opaque_fragment>',`
+   // Thermal contrast is material-dependent. Snow, open water and masonry
+   // retain different signatures in the dark.
+   if(sensorBand>.5&&sensorBand<2.5){
+    float visual=sqrt(clamp(dot(outgoingLight,vec3(.21,.72,.07)),0.,1.));
+    float baseHeat=.046+visual*(.104-.08*coverage);
+    float shape=.61+.34*abs(roofNormal.z)+.14*dot(roofNormal,vec3(.63,.42,.13));
+    float heat=baseHeat*shape;
+    if(abs(surface-4.)<.1||abs(surface-14.)<.1)heat*=.68-.24*coverage;
+    if(offshore||abs(surface-7.)<.1)heat=.112-.081*localFreeze+.007*visual;
+    if(abs(surface-2.)<.1||abs(surface-3.)<.1)heat+=.017;
+    if(surface>19.5&&surface<26.5)heat+=.039;
+    outgoingLight=vec3(heat)+min(outgoingLight*.077,vec3(.066));
+   }
+   #ifndef SHOP_FRONT
+   // The edge of a fresh break catches the light in night vision even
+   // when the moon is down. Open water remains dark inside it.
+   if(sensorBand>2.5&&fracture>.05){
+    float lip=smoothstep(.18,.37,fracture)*(1.-smoothstep(.51,.81,fracture));
+    outgoingLight+=vec3(.11)*lip*(.36+.64*night);
+   }
+   #endif
+   if(rescueLight.w>.001&&(sensorBand<.5||sensorBand>2.5)){
+    vec3 lightDir=rescueLight.xyz-worldP;
+    float fall=max(0.,1.-dot(lightDir,lightDir)*.000108);
+    if(fall>0.){
+     float facing=max(0.,dot(roofNormal,normalize(lightDir+vec3(.001))));
+     outgoingLight+=vec3(1.,.54,.21)*rescueLight.w*fall*fall*(.26+.85*facing)*(diffuseColor.rgb+.075);
+    }
+   }
+   // In a quiet frame the four empty slots share the same early out.
+   // Preserve the full falloff for occupied slots, even during overlapping hits.
+   float peakFlash=max(max(impactLights[0].w,impactLights[1].w),max(impactLights[2].w,impactLights[3].w));
+   if(peakFlash>=.002){
+    for(int i=0;i<4;i++){
+     vec4 flash=impactLights[i];
+     if(flash.w<.002)continue;
+     vec3 d=flash.xyz-worldP;
+     float f=max(0.,1.-dot(d,d)/max(5.,flash.w*flash.w*73.+flash.w*17.));
+     if(f>0.)outgoingLight+=flash.w*f*f*vec3(1.,.345,.07)*(.37+.63*abs(dot(normalize(roofNormal),normalize(d+vec3(.001)))));
+    }
+   }
+   #include <opaque_fragment>`)
+ }
 }
-const winterPack=winterLayer(scene,uniforms.coverage,shade.patch)
+// Optional game callbacks for details drawn outside their parent mesh.
+const gameAttachments=gunshipRequested?new Map():null
+const bindAttachment=gameAttachments?(key,update)=>{
+ const id=String(key)
+ if(!gameAttachments.has(id))gameAttachments.set(id,[])
+ gameAttachments.get(id).push(update)
+}:null
+// Roof caps and ploughed drifts use separate Lambert materials. Keep their
+// visible albedo out of both thermal palettes while retaining shaded relief.
+function patchWinterSurface(shader){
+ shade.patch(shader)
+ if(!sensorBand)return
+ shader.uniforms.sensorBand=sensorBand
+ shader.fragmentShader='uniform float sensorBand;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+  if(sensorBand>.5&&sensorBand<2.5){
+   float snowLight=clamp(dot(outgoingLight,vec3(.21,.72,.07)),0.,1.);
+   outgoingLight=vec3(.044+.026*sqrt(snowLight));
+  }
+  #include <opaque_fragment>`)
+}
+const winterPack=winterLayer(scene,uniforms.coverage,patchWinterSurface,bindAttachment)
 const buildings=[],regionalTiles=[]
 const terrainBounds=[],groundFrustum=new T.Frustum(),groundMatrix=new T.Matrix4()
 // Collapse alternate horizontal edges only inside complete grid fans.
@@ -730,6 +1017,8 @@ function prepareTerrain(){
  const stop=performance.now()+1.5
  while(terrainQueue.length){
   const m=terrainQueue.pop(),g=m.geometry
+  // A cut swaps a few index triples. Never cache those as the intact LOD.
+  if(m.craterSurface)continue
   if(fanCounts.length<g.attributes.position.count)fanCounts=new Uint8Array(g.attributes.position.count)
   const far=distantGround(g,fanCounts)
   if(far){m.fullGround=g;m.farGround=far}
@@ -745,7 +1034,8 @@ function trackGround(m){
  terrainBounds.push(m)
  if(g.index&&(g.attributes.kind.getX(0)===4||g.parameters?.widthSegments===150))terrainQueue.push(m)
 }
-function cullGround(){
+function cullGround(close){
+ beginSight?.(close)
  camera.updateMatrixWorld()
  groundFrustum.setFromProjectionMatrix(groundMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
  for(const m of terrainBounds){
@@ -753,11 +1043,12 @@ function cullGround(){
   m.visible=groundFrustum.intersectsBox(m.geometry.boundingBox)
   if(m.visible&&m.farGround){
    const cutoff=m.geometry===m.fullGround?1050:905
-   m.geometry=m.geometry.boundingBox.distanceToPoint(camera.position)>cutoff?m.farGround:m.fullGround
+   m.geometry=!m.craterSurface&&m.geometry.boundingBox.distanceToPoint(camera.position)>cutoff?m.farGround:m.fullGround
   }
  }
 }
 const interiors=shopMaterial(mat)
+const beginSight=gunshipRequested?window.Nightfall.culling(renderer,scene,camera,groundFrustum,mat,interiors):null
 let pondJet
 const marinaSeasons=[]
 // Static batches share vertex buffers. Each view of the index has its own
@@ -818,13 +1109,16 @@ function addObject(geometry,data){
     sign.rotation.x=pi/2
     sign.position.set(p[0],p[1],p[2]+base)
     scene.add(sign)
+    bindAttachment?.(data.id,loss=>{
+     sign.userData.lost=loss>=1;sign.visible=!sign.userData.lost
+    })
     shopSigns.push(sign)
    }
-   for(const dial of clockDials.splice(0))towerFaces.push((u,v,d)=>{
+   for(const dial of clockDials.splice(0))towerFaces.push(Object.assign((u,v,d)=>{
     const p=dial(u,v,d)
     p[2]+=base
     return p
-   })
+   },{owner:data.id}))
   }
   const key=prepareAO(geometry,aoDensity(data.id)),entry=buildingAO[data.id]
   if(entry&&entry[0]===key){
@@ -866,6 +1160,7 @@ function addObject(geometry,data){
   for(const part of spatialParts(geometry,data.label==='Trees'?300:240)){
    const tile=new T.Mesh(part,material)
    tile.receiveShadow=true;tile.castShadow=data.label==='Trees'
+   if(gunshipRequested)tile.matrixAutoUpdate=false
    tile.name=data.label;tile.userData=data;scene.add(tile)
    if(data.label==='Ground')trackGround(tile)
   }
@@ -873,6 +1168,7 @@ function addObject(geometry,data){
  }
  const mesh=new T.Mesh(geometry,material)
  mesh.name=data.label;mesh.userData=data
+ if(gunshipRequested&&(data.label==='Ground'||data.label==='Woodland'||data.id||data.regional))mesh.matrixAutoUpdate=false
  if(data.label==='Ground')trackGround(mesh)
  if(data.pondJet)pondJet=mesh
  mesh.receiveShadow=true;mesh.castShadow=data.label!=='Ground'
@@ -880,11 +1176,13 @@ function addObject(geometry,data){
  if(data.regional){
   geometry.computeBoundingSphere();regionalTiles.push(mesh)
   if(data.label==='Woodland'){
+   if(individualTrees){mesh.castShadow=false;mesh.receiveShadow=false}
    const b=geometry.boundingSphere
    if(b.center.distanceTo(sun.target.position)<b.radius+520)renderer.shadowMap.needsUpdate=true
   }
  }
  scene.add(mesh)
+ game?.track(mesh)
  return mesh
 }
 const shopSigns=[],letters=document.createElement('canvas')
@@ -901,7 +1199,10 @@ const towerFaces=[]
 // Allow input and preview paints between batches of buildings.
 const yieldInput=()=>globalThis.scheduler?.yield?.()??new Promise(resolve=>setTimeout(resolve,0))
 let slice=performance.now()
-for(const step of worldSteps(addObject)){
+let thermalWoods=null
+const getWoods=()=>gunshipRequested?(thermalWoods??=window.Nightfall.woods(sensorBand)):null
+const groves=individualTrees?window.Nightfall.groves({scene,renderer,shade,uniforms,display,cover:getWoods(),impactLights,rescueLight,sensorBand,elevation}):null
+for(const step of worldSteps(addObject,undefined,groves?.city,gunshipRequested)){
  if(performance.now()-slice>24){await yieldInput();slice=performance.now()}
 }
 await yieldInput()
@@ -944,7 +1245,12 @@ function* batchDowntown(){
   }
   const tile=new T.Mesh(merged,first.material)
   tile.castShadow=tile.receiveShadow=true
+  if(gunshipRequested)tile.matrixAutoUpdate=false
   tile.name='Old Rauma block'
+  if(gunshipRequested){
+   let end=0,lastIndex=0
+   tile.userData.structures=group.map(o=>[String(o.userData.id),end+=o.geometry.attributes.position.count,lastIndex+=o.geometry.index.count])
+  }
   scene.remove(...group)
   scene.add(tile)
   yield
@@ -957,7 +1263,7 @@ for(const step of batchDowntown()){
 // One shared hand mesh, including the small pale dial on the old station.
 const stationFrame=frame(-1027.3,411.45,16.45)
 const stationDatum=elevation(-1027.3,411.45)
-towerFaces.push((u,v,d)=>stationFrame(11+.327*u,-8.38-d,stationDatum+3.56+.327*v))
+towerFaces.push(Object.assign((u,v,d)=>stationFrame(11+.327*u,-8.38-d,stationDatum+3.56+.327*v),{owner:123041165}))
 const handGeometry=new T.BufferGeometry()
 const handPoints=new T.BufferAttribute(new Float32Array(towerFaces.length*2*6*3),3)
 handGeometry.setAttribute('position',handPoints)
@@ -970,11 +1276,21 @@ handGeometry.setAttribute('color',handColors)
 const hands=new T.Mesh(handGeometry,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}))
 scene.add(hands)
 let previousMinute=-1
+if(bindAttachment)for(const dial of towerFaces)bindAttachment(dial.owner,loss=>{
+ if(!!dial.lost===(loss>=1))return
+ dial.lost=loss>=1
+ const minutes=previousMinute;previousMinute=-1
+ if(minutes>=0)setTowerTime(minutes)
+})
 function setTowerTime(minutes){
  if(minutes===previousMinute)return
  previousMinute=minutes
  let cursor=0
  for(const dial of towerFaces){
+  if(dial.lost){
+   for(let j=0;j<12;j++)handPoints.setXYZ(cursor++,0,0,0)
+   continue
+  }
   function hand(angle,length,width,depth){
    const x=sin(angle),y=cos(angle)
    const p=(s,w)=>dial(s*x+w*y,s*y-w*x,depth)
@@ -988,6 +1304,7 @@ function setTowerTime(minutes){
  handGeometry.computeBoundingSphere()
 }
 const snowDepth=winterPack.finish()
+const preciseSnow=gunshipRequested&&new URLSearchParams(location.search).get('snowDetail')==='full'
 await yieldInput()
 addObject(terrainMesh(),{label:'Ground'})
 await yieldInput()
@@ -995,10 +1312,11 @@ buildCanal(addObject)
 extendLandscape(relief.image,addObject)
 const offshoreView=westernIslands(scene)
 await yieldInput()
-outerBuildings(addObject,fringeHouses)
-buildRegion(addObject)
+outerBuildings(addObject,fringeHouses,gunshipRequested)
+buildRegion(addObject,groves?.city)
+joinGroundLight(terrainBounds)
 await yieldInput()
-buildBridges(addObject)
+buildBridges(addObject,gunshipRequested)
 // Four camera-facing shafts in one draw. Depth-tested against stands and trees.
 const shafts=new T.BufferGeometry(),shaftStart=[],shaftEnd=[],shaftUV=[]
 const parkedRows=[]
@@ -1006,7 +1324,8 @@ districtDetails(addObject,(a,b)=>{
  for(const [side,t] of [[-1,0],[1,0],[1,1],[-1,0],[1,1],[-1,1]]){
   shaftStart.push(...a);shaftEnd.push(...b);shaftUV.push(side,t)
  }
-},parkedRows)
+ return shaftUV.length/12-1
+},parkedRows,gunshipRequested)
 shafts.setAttribute('position',new T.Float32BufferAttribute(shaftStart,3))
 shafts.setAttribute('aim',new T.Float32BufferAttribute(shaftEnd,3))
 shafts.setAttribute('uv',new T.Float32BufferAttribute(shaftUV,2))
@@ -1038,29 +1357,63 @@ const fieldBeams=new T.Mesh(shafts,new T.ShaderMaterial({
   }`
 }))
 scene.add(fieldBeams)
-shopSigns.push(districtSigns(scene))
+const areaSigns=districtSigns(scene,bindAttachment)
+shopSigns.push(areaSigns)
+if(gunshipRequested){
+ areaSigns.receiveShadow=true
+ areaSigns.material.onBeforeCompile=s=>{
+  shade.patch(s)
+  s.uniforms.snowCover=uniforms.coverage;s.uniforms.sensorBand=sensorBand
+  s.vertexShader='varying float roofPaint;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   roofPaint=step(.8,normal.z);`)
+  s.fragmentShader='varying float roofPaint; uniform float sensorBand,snowCover;\n'+s.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+   // Snow hides paint gradually on the curved roof. Vertical shop signs remain visible.
+   if(roofPaint>.5){
+    float dust=smoothstep(.04,.77,snowCover);
+    if(dust>.989)discard;
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.87,.91,.96),dust);
+   }
+   if(sensorBand>.5&&sensorBand<2.5)discard;`)
+ }
+}
+const streetHardware=gunshipRequested?{batches:[],first:fixtures.length,shafts,fieldLamps:uniforms.fieldLamps.value}:null
 roadsideLights(mesh=>{
+ // Keep each pole's fixture ID, but avoid processing a 1.2 km bank of
+ // lamps when the gunner is looking down a single street.
+ const span=gunshipRequested?680:1200
  const cells=new Map(),m=new T.Matrix4()
  for(let i=0;i<mesh.count;i++){
   mesh.getMatrixAt(i,m)
-  const key=Math.floor(m.elements[12]/1200)*100+Math.floor(m.elements[13]/1200)
+  const key=Math.floor(m.elements[12]/span)*100+Math.floor(m.elements[13]/span)
   if(!cells.has(key))cells.set(key,[])
   cells.get(key).push(i)
  }
  for(const ids of cells.values()){
   const tile=new T.InstancedMesh(mesh.geometry,mesh.material,ids.length)
   ids.forEach((id,i)=>{mesh.getMatrixAt(id,m);tile.setMatrixAt(i,m)})
+  if(gunshipRequested)tile.matrixAutoUpdate=false
   tile.name=mesh.name;scene.add(tile)
+  if(streetHardware)streetHardware.batches.push([tile,Uint32Array.from(ids,id=>streetHardware.first+id)])
  }
 })
-const lanterns=lanternBatch(scene,uniforms.night)
+const lanterns=lanternBatch(scene,uniforms.night,sensorBand)
+// Seven old-town wall brackets are part of the building mesh.
+if(bindAttachment)for(const [id,slot,power] of wallFixtures)bindAttachment(id,loss=>{
+ const info=lanterns.geometry.attributes.info,level=loss>=.65?0:power
+ if(info.getZ(slot*12)===Math.fround(level))return
+ for(let j=slot*12;j<slot*12+12;j++)info.setZ(j,level)
+ info.addUpdateRange(slot*36,36);info.needsUpdate=true
+})
+if(streetHardware)streetHardware.glow=lanterns
 let refreshFringe=()=>{}
 let refreshForest=()=>{}
-const updateTiles=makeStreamer(scene,mat,addObject,regionalTiles,renderer,uniforms,parkedRows)
+const updateTiles=makeStreamer(scene,mat,addObject,regionalTiles,renderer,uniforms,parkedRows,gunshipRequested,gunshipRequested?m=>game?.vehicles.track(m):null,groves)
 function loadSurroundings(){
- packed('forest').then(stands=>{
-  refreshFringe=fringeForest(scene,mat,stands)
-  refreshForest=woodlandMeshes(stands,addObject,scene,mat)
+ packed('forest').then(async stands=>{
+  if(gunshipRequested)await gameScripts
+  refreshFringe=fringeForest(scene,mat,stands,groves)
+  refreshForest=woodlandMeshes(stands,addObject,scene,groves?.canopy||mat,getWoods())
+  groves?.floorShade(groundTexture,gw,gh)
   blur.grove.value=mistField(stands)
   renderer.shadowMap.needsUpdate=true
  }).catch(console.warn)
@@ -1096,6 +1449,9 @@ flakes.material.onBeforeCompile=s=>{
   vec3 transformed=cameraPosition+relative;`)
  // Retain perspective attenuation and vary diameter by particle, never by frame.
  s.vertexShader=s.vertexShader.replace('#include <logdepthbuf_vertex>',`
+  // Weather lives inside the long-range gun camera's world near plane.
+  // Reproject only depth, retaining the original perspective and size.
+  if(gl_Position.w>=2.)gl_Position.z=max(gl_Position.z,-.9999*gl_Position.w);
   if(snowfall>0.5){
    float nearFlake=1.-smoothstep(3.,32.,length(relative));
    float diameter=gl_PointSize*(1.08+.36*seed)*(1.+.22*nearFlake);
@@ -2478,15 +2834,18 @@ function updateLight(){
 
  uniforms.coverage.value=wx.depth;uniforms.night.value=T.MathUtils.smoothstep(.15-up,0,.18)
  const phase=wx.year,step=T.MathUtils.smoothstep
- uniforms.freeze.value=Math.max(step(phase,10.65,11.5),1-step(phase,2.4,3.55))
+ uniforms.freeze.value=wx.ice??Math.max(step(phase,10.65,11.5),1-step(phase,2.4,3.55))
  for(const update of marinaSeasons)update(uniforms.freeze.value)
  if(pondJet)pondJet.geometry.setDrawRange(0,uniforms.freeze.value>.18?0:Infinity)
- uniforms.leafCycle.value.set(step(phase,8.05,8.9),Math.max(1-step(phase,4.1,4.85),step(phase,9.25,10)))
+ // Leave the last crowns on deciduous stands into late October. The
+ // calibrated viewer keeps its own calendar for the original tree set.
+ const drop=individualTrees?step(phase,9.34,10.43):step(phase,9.25,10)
+ uniforms.leafCycle.value.set(step(phase,8.05,individualTrees?9.13:8.9),Math.max(1-step(phase,4.1,4.85),drop))
  const palette=[.87,.85,.67,.34,.09,0,0,.03,.35,.92,.89,.87,.87],m=Math.floor(phase)
  uniforms.cropTint.value.fromArray(cropYear[m]).lerp(cropEnd.fromArray(cropYear[m+1]),step(phase-m,0,1))
  uniforms.season.value=T.MathUtils.lerp(palette[m],palette[m+1],step(phase-m,0,1))
  const mode=$('mode').value,inspect=mode!=='color'
- for(const s of shopSigns)s.visible=!inspect
+ for(const s of shopSigns)s.visible=!inspect&&!s.userData.lost
  lanterns.visible=!inspect&&uniforms.night.value>.001
  hands.visible=!inspect
  dome.visible=!inspect
@@ -2500,7 +2859,7 @@ function updateLight(){
  flakes.visible=!inspect&&Math.abs(wx.wet)>.08
  snowfall.value=wx.wet>0?1:0
  flakes.geometry.setDrawRange(0,Math.floor((snowfall.value?snowCount:rainCount)*Math.min(1,Math.abs(wx.wet)*1.4)))
- flakes.material.size=sky.value==='Rain'?.095:sky.value==='Sun flurries'?.145:.104
+ flakes.material.size=wx.wet<0?.095:wx.cloud<.54?.145:.104
  snowDepth(uniforms.coverage.value,inspect)
  $('cover').value=snow.value+'%'
  $('clock').value=[Math.floor(mins/60),Math.floor(mins%60)].map(x=>String(x).padStart(2,'0')).join(':')
@@ -2777,13 +3136,12 @@ buffer.texture.minFilter=T.LinearMipmapLinearFilter
 const transitBuffer=new T.WebGLRenderTarget(1,1,{samples:buffer.samples,depthTexture:new T.DepthTexture(1,1)})
 transitBuffer.texture.generateMipmaps=true
 transitBuffer.texture.minFilter=T.LinearMipmapLinearFilter
-function warmTransit(){
-  const scale=Math.min(.68,.86/renderer.getPixelRatio())
-  transitBuffer.setSize(Math.round(canvas.width*scale),Math.round(canvas.height*scale))
-  renderer.setRenderTarget(transitBuffer)
-  // Prepare distant landmark lighting with the scene lights and pass format.
+// Compile against the drawing pass that will actually use the lighting.
+// The gunship has a different colour target from the city viewer.
+function warmLandmarks(){
   for(const mesh of buildings){
-   if([124812750,73048955,129200069,1362815334,972314082].includes(mesh.userData.landmark))
+   if(mesh.material===mat||mesh.material===interiors)continue
+   if(mesh.userData.landmark||gunshipRequested)
     renderer.compileAsync(mesh,camera,scene).catch(console.warn)
   }
   // Compile one representative of each shared street shader before
@@ -2791,13 +3149,20 @@ function warmTransit(){
   for(const sample of [scene.children.find(m=>m.material===interiors),scene.children.find(m=>m.userData.span)]){
    if(sample)renderer.compileAsync(sample,camera,scene).catch(console.warn)
   }
+}
+function warmTransit(){
+  const scale=Math.min(.68,.86/renderer.getPixelRatio())
+  transitBuffer.setSize(Math.round(canvas.width*scale),Math.round(canvas.height*scale))
+  renderer.setRenderTarget(transitBuffer)
+  warmLandmarks()
   renderer.clear()
   renderer.setRenderTarget(null)
 }
 // Resize only the viewport under sustained pressure. Ignore isolated stalls.
 const safariView=/Version\/.*Safari/.test(navigator.userAgent)
 let quality=1,goalQuality=1,elapsedBudget=0,late=0,samples=0
-function adapt(seconds){
+function adapt(seconds,rate){
+ if(display){quality=display.adapt(seconds,game?.paused,game?.chase||game?.isTitle,rate,game?.isTitle);return}
  if(document.hidden||seconds<=0||seconds>.09)return
  elapsedBudget+=seconds;samples++
  if(seconds>interval*.001+Math.max(.002,interval*.00012))late++
@@ -2812,16 +3177,16 @@ const motionSelect=$('motion')
 const lastClip=new T.Matrix4(),lastEye=new T.Vector3(),lastRotation=new T.Quaternion()
 let motionMode='',motionStamp=0,nextDue=0,interval=0
 let rafStamp=0,fastTicks=0
-function scheduleRender(now){
+function scheduleRender(now,rate){
  const tick=now-rafStamp
  rafStamp=now
  // A delayed callback followed by a short interval is normal on 60 Hz
  // panels. Only engage the 60 Hz limiter for sustained faster callbacks.
  fastTicks=tick>100?0:clamp(fastTicks+(tick<13?1:-1),0,8)
- const mode=motionSelect.value
+ const mode=display?'game'+rate:motionSelect.value
  if(mode!==motionMode||document.hidden||now-nextDue>150){
   motionMode=mode;motionStamp=0;nextDue=now
-  interval=1000/(mode==='cinema'||mode==='plus'?30:60)
+  interval=1000/(display?rate:mode==='cinema'||mode==='plus'?30:60)
   framePeriod=interval*.001
  }
  if(interval<20&&fastTicks<4){nextDue=now+interval;return true}
@@ -2878,11 +3243,17 @@ onresize=()=>{
  // The full-screen lens pass runs at output resolution even when the
  // scene viewport shrinks. Keep its cost bounded on large WebKit windows.
  const budget=safariView?Math.max(1,Math.sqrt(3000000/(innerWidth*innerHeight))):1.6
- renderer.setPixelRatio(Math.min(devicePixelRatio,1.6,budget))
+ renderer.setPixelRatio(display?display.pixelRatio():Math.min(devicePixelRatio,1.6,budget))
  renderer.setSize(innerWidth,innerHeight)
+ game?.requestFrame()
 }
 onresize()
 const initial=new URLSearchParams(location.search)
+if(gunshipRequested){
+ for(const key of [...initial.keys()])initial.delete(key)
+ for(const [k,v] of Object.entries({demo:'0',s_day:'2026-09-10',s_hour:'1212',s_sky:'Clear',s_snow:'0',lens:'clear'}))initial.set(k,v)
+ $('running').checked=false
+}
 if(initial.get('reflections')==='0'){$('reflections').checked=false;$('reflections').onchange()}
 if(['color','clay','ao'].includes(initial.get('mode')))$('mode').value=initial.get('mode')
 if(['tiny','clear','distance'].includes(initial.get('lens')))lens.value=initial.get('lens')
@@ -2987,6 +3358,19 @@ $('seasons').querySelectorAll('button').forEach((button,i)=>button.onclick=()=>{
  seasonFrame(0)
 })
 climate.init(initial)
+if(gunshipRequested){
+ await gameScripts
+ orbit.checked=false;shot=null;guiding=false;flight=null
+ const paths=await window.Nightfall.navigation()
+ game=window.Nightfall.start({display,warmLandmarks,chart:()=>({water:sea.image,land:regional.image,roads:regionalLines,blocks:tileIndex,features}),woods:getWoods(),groves,paths,renderer,scene,canvas,camera,target,sea,impactLights,rescueLight,gridNight:uniforms.night,patchShadow:shade.patch,iceMask,iceDomain,sensorBand,flakes,solar:air.solar,
+   ground:surfaceElevation,waterZ,bankDistance,gameAttachments,snowContact,roadside:streetHardware,
+   channel:(x,y)=>x< -500?shoreDistance(x,y)<=0:x<526&&y<=250&&y>=-250&&bankDistance(x,y)<0,
+   climate:climate.state,solarClock:climate.at,sunAhead:min=>solarAt(min*60000).direction.z,
+   weather:(date,minutes,condition,snow=0)=>{
+    $('day').value=date;hour.value=minutes;sky.value=condition;$('snow').value=snow;sky.onchange()
+    return climate.state.ms
+   }})
+}
 renderer.shadowMap.needsUpdate=true
 if(!document.getElementById("aerial"))document.body.classList.remove('loading')
 let previewImage=$('aerial'),fadeAt=null,initialRoll=0,initialZoom=1
@@ -3020,10 +3404,18 @@ function clockDelta(now){
  return previous===null||clockStamp===null?0:(clockStamp-previous)/1000
 }
 function animate(now){
- if(!scheduleRender(now)){requestAnimationFrame(animate);return}
+ // Nightfall's opening covers the entire canvas. Skip the world before
+ // streaming, sun shadows and postprocessing. Keep the next step small
+ // on Escape, and exclude this deliberate gap from resolution adaptation.
+ const rate=game?.frameRate(now)??display?.fps
+ if(rate===0||game?.opening.holdFrame()){
+  last=then=now;frames=0
+  requestAnimationFrame(animate);return
+ }
+ if(!scheduleRender(now,rate)){requestAnimationFrame(animate);return}
  const elapsed=Math.max(0,(now-last)/1000)
  last=Math.max(last,now)
- adapt(elapsed)
+ adapt(elapsed,rate)
  const dt=Math.min(.07,elapsed)
  matchPreview(now)
  if(['a','d','w','s','e','q'].some(k=>keys.has(k)))shot=null
@@ -3036,12 +3428,15 @@ function animate(now){
   if(!document.hidden&&!previewImage&&(!preview.aerial||!first))tourFrame(step)
  }else if(seasonal)seasonFrame(dt)
  else {guiding=false;stableSample=false;moveCamera(dt)}
- climate.sync(clockDelta(now))
+ if(!game)climate.sync(clockDelta(now))
  let speed=dt*(keys.has('shift')?380:clamp(distance*.36,5,180))
  let f=(keys.has('w')-keys.has('s'))*speed,r=(keys.has('d')-keys.has('a'))*speed
  if(!demo.checked&&!acro.checked)travel(target,r*cos(yaw)-f*sin(yaw),f*cos(yaw)+r*sin(yaw))
  if(!demo.checked&&!acro.checked)target.z=clamp(target.z+speed*(keys.has('e')-keys.has('q')),-20,450)
- placeEye(camera.position,target,yaw,pitch,distance)
+ if(game){
+  game.update(document.hidden?0:dt,now)
+  distance=camera.position.distanceTo(target)
+ }else placeEye(camera.position,target,yaw,pitch,distance)
  let floor=surfaceElevation(camera.position.x,camera.position.y)
  const fpv=demo.checked?fpvWeight(flight,shot):0
  if(demo.checked){
@@ -3091,7 +3486,7 @@ function animate(now){
  // Precision scales with the near plane. Keep close inspection and low
  // passes clear, then increase precision continuously as the eye rises.
  const clearance=Math.max(0,camera.position.z-floor)
- const near=Math.max(.16,Math.min(distance*.085,clearance*.12,5.5),(camera.position.z-55)*.13)
+ const near=game?game.near:Math.max(.16,Math.min(distance*.085,clearance*.12,5.5),(camera.position.z-55)*.13)
  if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix()}
  // Stream ahead without stopping fades for tiles visible in flight.
  const fast=flight!==null
@@ -3106,8 +3501,9 @@ function animate(now){
   updateTiles.prefetch(flight.focus,flight.end,now)
  }
  uniforms.poolBlend.value=Math.min(1,uniforms.poolBlend.value+dt/1.35)
- updateTiles(camera.position,target,now,fast,fast&&left<2.4)
- refreshRoads(camera.position,target)
+ const detailEye=game&&!game.isTitle&&!game.route?.scenic?.visible?game.detailEye:camera.position
+ updateTiles(detailEye,target,now,fast,fast&&left<2.4,game)
+ refreshRoads(detailEye,target)
  if(!cruise||now-(flight.forestTick||0)>100){
   if(fast)flight.forestTick=now
   refreshForest(camera)
@@ -3116,6 +3512,7 @@ function animate(now){
  // A world-up lookAt flips 180 degrees at each pole of a vertical loop.
  // Rotate the camera explicitly through the poles, including inverted flight.
  if(shot?.street)camera.rotation.set(pi/2-pitch,0,yaw,'ZXY')
+ else if(game)game.orient()
  else if(!acro.checked)camera.lookAt(target)
  if(settle)camera.rotateZ(initialRoll*settle)
  const bankAngle=fpv*((flight?.roll??shot?.roll??0)+drone.bank)
@@ -3133,19 +3530,22 @@ function animate(now){
  for(const m of regionalTiles){
   const sphere=m.geometry.boundingSphere
   const gap=sphere.center.distanceTo(camera.position)-sphere.radius
-  m.visible=(!dome.visible||gap<horizon)&&(!m.userData.detail||gap<1000)
+  m.visible=(!dome.visible||gap<horizon)&&(!m.userData.detail||(game?sphere.distanceToPoint(detailEye):gap)<1000)
  }
  // Track the visible ground through cruise, without parking the sun map.
  const focus=uniforms.roadFocus.value
- const shadowRange=Math.max(150,camera.position.distanceTo(target)*uniforms.dayContrast.value)
+ const shadowRange=Math.max(150,detailEye.distanceTo(target)*uniforms.dayContrast.value)
  // Prepare depth variants and allocate the shadow targets under the
  // opening preview. Restore the true solar intensity before colour rendering.
  const lightLevel=sun.intensity
  if(first&&previewImage&&demo.checked&&!lightLevel)sun.intensity=1e-6
+ if(groves&&game)groves.update(camera,game,now)
+ const close=game&&!game.chase&&!game.isTitle&&game.zoom>=4.8
+ if(game)snowDepth.project(camera,canvas.height,preciseSnow||close)
  shade.update(focus,surfaceElevation(focus.x,focus.y),now,shadowRange)
  shade.distant(scene,now)
  sun.intensity=lightLevel
- cullGround()
+ cullGround(close)
  // Only trim remote stands beyond the local shadow footprint.
  for(const m of regionalTiles){
   if(!m.visible||m.userData.label!=='Woodland')continue
@@ -3154,10 +3554,12 @@ function animate(now){
   if(!g.boundingBox)g.computeBoundingBox()
   m.visible=groundFrustum.intersectsBox(g.boundingBox)
  }
- renderView(fast&&flight.time>.32&&left>.9,now);frames++
+ if(game)game.render(now,quality)
+ else renderView(fast&&flight.time>.32&&left>.9,now)
+ frames++
  if(first){
   firstDraw=now
-  first=false;performance.mark('city-visible');requestAnimationFrame(loadSurroundings);setTimeout(prepareTerrain,900);setTimeout(warmTransit,2600)}
+  first=false;performance.mark('city-visible');requestAnimationFrame(loadSurroundings);setTimeout(prepareTerrain,900);if(!game)setTimeout(warmTransit,2600)}
  if(now-then>700){
  const seconds=name=>(performance.getEntriesByName(name)[0].startTime/1000).toFixed(2)
  $('perf').title='First preview '+seconds('square-visible')+' s · City '+seconds('city-visible')+' s · '+updateTiles.stats()+' · Peak frame '+Math.round(slowestFrame*1000)+' ms';slowestFrame=0
@@ -3170,8 +3572,7 @@ requestAnimationFrame(animate)
 
 }
 start().catch(err=>{
+ window.gameLoadError?.(err)
  document.getElementById('perf').value='Loading failed · '+err.message
  console.error(err)
 })
-
-

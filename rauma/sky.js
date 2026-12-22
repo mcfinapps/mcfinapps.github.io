@@ -121,39 +121,9 @@ function raumaClimate(ui,paint){
  const mix=(a,b,t)=>a+(b-a)*t, smooth=T.MathUtils.smoothstep
  const local=t=>Date.parse(zone.format(t).replace(' ','T')+':00Z')+((t%60000+60000)%60000)
  const utc=t=>{let v=t-3*H;for(let i=0;i<2;i++)v+=t-local(v);return v}
- const cache=new Map()
- let clock=Date.now(),live=true,wasDemo=false,started=false,tick=0,manual=false,transition,previous,lastSeason=-100,lastFetch=0
- let sample,controller,request='',failed='',retry=0,timer
+ let clock=Date.now(),live=true,wasDemo=false,started=false,tick=0,manual=false,transition,previous,lastSeason=-100
+ let sample
  const state={demoRate:240,ms:clock,cloud:.35,depth:0,fog:0,wet:0,cold:0,minutes:0}
- function fetchDay(t){
-  const key=iso(t),age=(Date.now()-t)/D,old=age>8
-  if(cache.has(key)||request===key||failed===key&&Date.now()<retry)return
-  if(age < -15||key<'1940-01-02'){failed=key;retry=Date.now()+60000;return}
-  controller?.abort()
-  const gate=controller=new AbortController()
-  request=key
-  const stop=setTimeout(()=>gate.abort(),9500)
-  const base=old?'archive-api.open-meteo.com/v1/archive':'api.open-meteo.com/v1/forecast'
-  const fields='temperature_2m,weather_code,snow_depth,cloud_cover'+(old?'':',visibility')
-  const url='https://'+base+'?latitude=61.1284&longitude=21.5115&hourly='+fields+'&timeformat=unixtime&start_date='+iso(t-D)+'&end_date='+iso(t+(age< -14?0:D))
-  fetch(url,{signal:gate.signal}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(({hourly:h})=>{
-   if(gate!==controller)return
-   if(!h?.time?.length||!h.cloud_cover.some(Number.isFinite))throw Error('Missing weather')
-   cache.set(key,h);lastFetch=Date.now();failed=''
-   if(cache.size>8)cache.delete(cache.keys().next().value)
-  }).catch(()=>{if(gate===controller){failed=key;retry=Date.now()+60000}}).finally(()=>{clearTimeout(stop);if(gate===controller)request=''})
- }
- function observed(t){
-  const data=cache.get(iso(t))
-  if(!data)return
-  const x=t/H-data.time[0]/3600,i=Math.floor(x),j=Math.min(i+1,data.time.length-1)
-  const read=(k,fallback)=>{const a=data[k]?.[i],b=data[k]?.[j];return a==null?fallback:mix(a,b??a,x-i)}
-  const code=data.weather_code[x-i<.5?i:j],temp=read('temperature_2m'),cloud=read('cloud_cover')
-  if(code==null||temp==null||cloud==null)return
-  const snowing=(code>=71&&code<=77)||code===85||code===86
-  return {cloud:cloud/100,depth:Math.min(1,read('snow_depth',snowing?.025:0)*10),
-   wet:snowing?1:code>=51?-1:0,fog:Math.max(code===45||code===48?.85:0,1-smooth(read('visibility',30000),500,15000)),temp}
- }
  function sync(dt,force=false){
   if(!started)return
   const demo=ui('demo').checked
@@ -185,7 +155,7 @@ function raumaClimate(ui,paint){
    }
   }
   let civil=local(clock),season=civil,offset=civil-clock
-  state.blend=null
+  state.blend=null;state.ice=undefined
   if(demo){
    const f=ui.flight()
    if(f&&f!==previous&&ui('running').checked){
@@ -237,11 +207,8 @@ function raumaClimate(ui,paint){
    goal={depth:+ui('snow').value/100,cloud:k==='Clear'?.1:k==='Sun flurries'?.37:.97,fog:k==='Fog'?1:0,wet:k==='Rain'?-1:k==='Snow'||k==='Sun flurries'?1:0}
    label='Manual weather'
   }else{
-   if(live&&Date.now()-lastFetch>900000&&lastFetch){cache.delete(iso(time));lastFetch=0}
-   if(!timer)fetchDay(time)
-   goal=observed(time)
-   label=goal?(live?'Rauma now':time>Date.now()?'Forecast':'Historical estimate')+' · '+goal.temp.toFixed(1)+' °C · '+Math.round(goal.cloud*100)+'% cloud':(failed===iso(time)||cache.has(iso(time))?'Weather unavailable · seasonal estimate':'Loading Rauma weather…')
-   goal??={cloud:.41,depth:cold*.55,fog:0,wet:0}
+   goal={cloud:.41,depth:cold*.55,fog:0,wet:0}
+   label='Rauma · simulated seasonal weather'
   }
   let changing=false
   for(const key of ['cloud','depth','fog','wet']){
@@ -262,7 +229,6 @@ function raumaClimate(ui,paint){
   const d=Date.parse(ui('day').value+'T00:00Z')
   if(!Number.isFinite(d))return
   clock=utc(d+Number(ui('hour').value)*60000)
-  clearTimeout(timer);timer=setTimeout(()=>{timer=null;sync(0)},260)
   sync(0,true)
  }
  function init(params){
@@ -284,5 +250,24 @@ function raumaClimate(ui,paint){
   sync(0,true)
  }
  ui('live').onclick=()=>{ui.stop();transition=null;wasDemo=false;manual=false;live=true;ui('running').checked=true;sync(0,true)}
- return {state,init,sync}
+ // Drive the manual game sky from the sortie's UTC clock. Keep natural
+ // day rollover and daylight saving in the same path as the city viewer.
+ function at(ms,front){
+  if(front){
+   // The open-world patrol clock controls solar azimuth separately
+   // from seasonal declination. Smooth the one-hour Finnish summer
+   // offset over the shoulder months, without a jump in the sky.
+   const {phase,minutes,cloud,depth,wet,fog,ice}=front
+   const summer=smooth(phase,2.4,3.8)*(1-smooth(phase,8.9,10.3))
+   const t=ms-(2+summer)*H
+   clock=t;wasDemo=false;transition=null;manual=true;live=false
+   Object.assign(state,{solarTime:t,ms:t,minutes,cloud,depth,wet,fog,ice,year:phase,blend:null,
+    cold:smooth(Math.abs(phase-6.1),2.6,4.7)})
+   paint()
+   return
+  }
+  clock=ms;sync(0,true)
+  return {date:ui('day').value,minutes:state.minutes}
+ }
+ return {state,init,sync,at}
 }

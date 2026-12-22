@@ -1,4 +1,5 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rauma 3D · Kauppatori</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='8' fill='%23fffcf4'/%3E%3Cg fill='none' stroke='%23346758' stroke-width='3'%3E%3Ccircle cx='10' cy='12' r='7'/%3E%3Ccircle cx='38' cy='12' r='7'/%3E%3Ccircle cx='10' cy='36' r='7'/%3E%3Ccircle cx='38' cy='36' r='7'/%3E%3Cpath d='M10 12L38 36M10 36L38 12'/%3E%3Ccircle cx='24' cy='24' r='6' fill='%23fffcf4'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 *{box-sizing:border-box}body{margin:0;color:#263632;background:#d8e1e3;font:14px -apple-system,BlinkMacSystemFont,Arial,sans-serif;overflow:hidden}canvas{display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
 header,aside,nav,footer,#info{position:fixed;z-index:1}header,nav,aside,#info{background:#fffcf4f5;box-shadow:0 3px 20px #1e271e29;border:1px solid #fff9;border-radius:17px}
@@ -41,11 +42,38 @@ body.loading #seasons{display:none}
 body:has(#menu[open]) #seasons{right:265px}
 @media(max-width:850px){#seasons{top:10px;right:110px}}
 @media(max-width:620px){#seasons{top:84px;right:9px}body:has(#menu[open]) #seasons{display:none}}
+
+
+html.gunship body{background:#070e12}
+html.gunship body>canvas{position:fixed;inset:0;max-width:100%;max-height:100%}
+html.gunship body>:is(header,aside,footer,#info,#seasons){display:none!important}
+#gs-loader{display:none}
+html.gunship #gs-loader{display:grid;position:fixed;inset:0;place-content:center;justify-items:center;gap:15px;z-index:20;background:radial-gradient(ellipse at 50% 40%,#172831,#070e12 70%);color:white;font:600 12px Menlo,monospace;letter-spacing:3px;text-align:center;padding:5vw;transition:opacity .55s;pointer-events:none}
+#gs-loader b{font:900 clamp(32px,6vw,80px)/1 Impact,Helvetica,sans-serif;letter-spacing:.03em}
+#gs-loader span{color:#ffb151}
+#gs-loader i{width:min(270px,60vw);height:2px;overflow:hidden;background:#d6e5ec26}
+#gs-loader i::before{content:"";display:block;width:40%;height:100%;background:#ffad44;animation:acquire 1.45s ease-in-out infinite alternate}
+@keyframes acquire{from{transform:translateX(-4%)}to{transform:translateX(154%)}}
 </style><body class="loading">
+<div id="gs-loader" role="status"><span>RAUMA</span><b>NIGHTFALL</b><i></i><div>LOADING SECTOR</div></div>
 <script>
 {
  const params=new URLSearchParams(location.search)
- if(!['address','view','place','s_day','s_hour','s_sky','s_snow'].some(k=>params.has(k))&&params.get('demo')!=='0'){
+ if(params.get('game')==='gunship'){
+  // Keep the map edge to edge, with the gun controls inside the safe area.
+  document.querySelector('meta[name="viewport"]').content+=',viewport-fit=cover'
+  document.documentElement.classList.add('gunship')
+  document.title='Nightfall · Rauma'
+  const flag=document.querySelector('link[rel=icon]')
+  flag.href='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect fill="#09141e" width="32" height="32" rx="6"/><path fill="#ffb24c" d="M2 9h11l3-4 3 4h11l-5 5h-6l1 5 3 3v2l-7-2-7 2v-2l3-3 1-5H7zM7 16h4l-1 4zm18 0h-4l1 4z"/></svg>')
+  window.gameLoadError=err=>{
+   const panel=document.querySelector('#gs-loader')
+   if(!panel)return
+   panel.style.pointerEvents='auto'
+   panel.querySelector('div').textContent='Loading failed · '+err.message
+   const a=document.createElement('a');a.href='./';a.textContent='Return to Rauma';panel.append(a)
+  }
+ }else if(!['address','view','place','s_day','s_hour','s_sky','s_snow'].some(k=>params.has(k))&&params.get('demo')!=='0'){
   document.body.classList.add('showTour')
   const img=new Image()
   img.id='aerial';img.alt='';img.fetchPriority='high'
@@ -93,7 +121,7 @@ body:has(#menu[open]) #seasons{right:265px}
 <label>Local time<output id="clock"></output></label><input id="hour" aria-label="Local time" type="range" min="0" max="1439" value="300">
 <label for="sky">Weather</label><select id="sky"><option>Clear</option><option>Overcast</option><option>Rain</option><option>Sun flurries</option><option>Snow</option><option>Fog</option></select>
 <label>Snow cover<output id="cover"></output></label><input id="snow" aria-label="Snow cover" type="range" min="0" max="100" value="0">
-<button id="live">Live Rauma · now</button><div id="status">Rauma · Finnish local time</div></div></details></details></aside>
+<button id="live">Rauma · current time</button><div id="status">Rauma · Finnish local time</div></div></details></details></aside>
 <div id="info" hidden></div>
-<footer><output id="perf">Building Rauma…</output><span>Left drag orbit · Right drag pan · Scroll zoom · WASD fly · Q/E height</span><div><a href="https://ryhti.syke.fi/en/front-page/services/instructions-for-using-open-interfaces-in-the-ryhti-system/">Syke Ryhti · addresses and buildings, adapted 2026</a> · Modified Copernicus Sentinel data 2025 · <a href="https://www.maanmittauslaitos.fi/en/maps-and-spatial-data/datasets-and-interfaces/product-descriptions/elevation-model-2-m">NLS Finland · Elevation Model 2 m, Topographic Database, Orthophoto and Laser Scanning 0.5 p, adapted 12/2026</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · <a href="https://open-meteo.com/">Open-Meteo</a></div></footer>
-<script src="links.js?v=vr261c1893e2a1dad3"></script><script src="boot.js?v=vr261c1893e2a1dad3"></script></body></html>
+<footer><output id="perf">Building Rauma…</output><span>Left drag orbit · Right drag pan · Scroll zoom · WASD fly · Q/E height</span><div><strong>@mcfinapps</strong> · Mike Malone aerial photography · <span id="map-sources"><a href="https://ryhti.syke.fi/en/front-page/services/instructions-for-using-open-interfaces-in-the-ryhti-system/">Syke Ryhti · addresses and buildings, adapted 2026</a> · Modified Copernicus Sentinel data 2025 · <a href="https://www.maanmittauslaitos.fi/en/maps-and-spatial-data/datasets-and-interfaces/product-descriptions/elevation-model-2-m">NLS Finland · Elevation Model 2 m, Topographic Database, Orthophoto and Laser Scanning 0.5 p, adapted 12/2026</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></span></div></footer>
+<script src="links.js?v=vr5ad1a7016506fbd2"></script><script src="boot.js?v=vr5ad1a7016506fbd2"></script></body></html>
