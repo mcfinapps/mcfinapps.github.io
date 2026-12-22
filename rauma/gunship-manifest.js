@@ -106,15 +106,15 @@ const main=[
   line:'You asked how many I can take. I’ve just put the whole crew in my cabin. Send the rest.',
   reply:'Aava, we see the white deckhouse. We’ll keep them off your ramp.',
   beat:'I can hear them under the bridge windows. We still have people on the quay.',
-  after:'The passengers made it aboard Aava. The last loudspeaker is drawing infected out of the grain terminal, trapping the crew who must release the ship’s mooring lines. Until you get them out of the silo tower, Aava can’t sail.',
+  after:'Captain Eeva found Sini alone at the foot of the ramp, holding the box of library slips. Eeva checked the passenger list twice. Sini had written down everyone’s name except her own.',
   exit:'Someone’s at the bottom of the ramp with a box of library slips. Do I count her?'},
  {site:13,title:'One more name',kind:'nest',day:20,time:'19:08',sky:'Low cloud',
-  lead:'sini',brief:'The last line crew is trapped in the silo tower. Destroy the three nests at the grain terminal and rescue the crew so Aava can sail for Sanctuary.',
+  lead:'sini',brief:'Eeva is holding the ramp open for Sini. Mira has cleared her, but Sanctuary needs her name on the manifest. Bravo Two has been copying the list since the first library call. We can read back the missing name. Meanwhile, three nests have trapped the mooring crew in the silo tower. Aava can’t sail until we get them out.',
   task:'Break the three marked nests and defend the tower. Each open gallery sends another group.',
   line:'Bravo Two, you can stop writing. I’ve read you every name on the list.',
   reply:'Negative, library. I’ve got one more. Laine, Sini. Will you read that back?',
   beat:'Laine, Sini. Here.',
-  after:'You sealed the three nests that kept sending infected into the grain terminal. The rescued crew freed Aava from her moorings. She’s on her way to Sanctuary in Åland, with Sini and her father aboard.',
+  after:'Eeva wrote the last name on the manifest. Laine, Sini. At the top of the ramp, Olli finally handed his daughter her ticket. The crew you rescued cast off the lines. Aava is underway for Sanctuary in Åland.',
   exit:'Aava clear of the breakwater. I have your list, Bravo Two. You can go home now.'}
 ]
 // Optional calls change the manifest but never gate a required flight.
@@ -405,7 +405,7 @@ const schedule=[
  {core:7,rank:7,day:20,time:"07:40",sky:"Fog"},
  {id:"F16",site:2,title:"The left luggage room",kind:"raid",lead:"tern",target:"Ledger",bandits:true,rank:7,day:20,time:"08:04",sky:"Overcast",
   brief:"The station kept a handwritten luggage ledger. It could tell us what happened to the twelve people marked aboard. Cover Antti Holm and Tern, his Finnish reconnaissance team, as they retrieve it.",
-  task:"Cover Tern in blue. Keep bandits and infected away while the team takes the ledger and returns to the pickup. At least one must return.",
+  task:"Cover Tern in blue. Bandits scatter after the first impact. Watch for muzzle flashes near the walls. Get at least one team member back to the pickup with the ledger.",
   after:"Tern found twelve coats at the station with the missing passengers’ names inside. The station records say the coast radio operator confirmed all twelve were aboard Aava. Tern will ask him how he could have confirmed that while the ship was still offshore."},
  {id:"F17",site:0,title:"Under escort",kind:"road",lead:"tern",bandits:true,rank:7,day:20,time:"08:56",sky:"Clear",
   brief:"The ledger names the coast station as the source of the false boarding report. Escort Tern’s white van there so the operator can check it. A pickup is following them.",
@@ -445,7 +445,7 @@ const schedule=[
  {id:"F28",site:22,title:"Last bus in",kind:"road",lead:"olli",bandits:true,rank:10,day:20,time:"17:08",sky:"Clear",
   brief:"Olli went back through the open gate. A driver who promised his daughter every name on the list is bringing in the very last passengers. Tern is riding escort.",
   task:"Protect bus six and its escort from bandits and infected. Keep someone alive on the bus until it reaches the drop point.",
-  after:"Olli brought the last bus through. He saved one ticket for his daughter, Sini, who’s spent months finding everyone else a place aboard. Captain Eeva has room for them both. The passengers still have to cross the ramp."},
+  after:"Olli stopped the last bus at Aava’s ramp. He still has one ticket in his pocket. His daughter Sini promised she’d come as soon as she’d checked the last name. He can’t see her in the queue."},
  {core:11,rank:10,day:20,time:"17:36",sky:"Clear"},
  {core:12,rank:10,day:20,time:"19:08",sky:"Low cloud"}
 ]

@@ -608,7 +608,7 @@ function board(game,root,modal){
    M08:['Ranta, Eeva  ·  Master',earlier('S09')?'The pilot spread the museum chart on his knees. Someone had pencilled a good fishing spot right where the ship has to turn.':'The pilot drew our way out on the palm of his glove. Eeva asked him not to take it off.'],
    M09:['Syväraumankatu',earlier('S13')?'Seven question marks rubbed out. I held the slip up to the window. You can still see where the pencil pressed through.':'Two sisters, one on each side of the street. I gave them consecutive numbers so nobody could separate them at the quay.'],
    M10:['Western gate',earlier('S11')?'The rink staff put a jersey in the front window. Look for the number, they told the next driver.':'Dad turned the destination board off. Through the windscreen I could still read EXTRA, backwards.'],
-   M11:['Aava  ·  Deck B',earlier('S14')?'There is a folding table on the vehicle deck. For the first time in two days I can write with both elbows down.':'Eeva gave up her chart table. I found a paper clip in the shape of an anchor and put it on the last slip.'],
+   M11:['Aava  ·  Deck B',earlier('S14')?'Eeva asked me to show her my name. I turned the last page over twice. All those months I thought I was just the one keeping count.':'Eeva gave up her chart table. I found a paper clip in the shape of an anchor and put it on the last slip.'],
    M12:['Laine, Sini  ·  Window seat','I wrote my own name in the space marked “date due”. Dad took the pencil and wrote “whenever you like”.'],
    S01:['Bell tower','The bell ringer says the thermos belongs to the football club. I’ve written the return address on the lid.'],
    S02:['Cold store','Mira wants the blue box handed over by name. I put a second slip under the lid in case the first gets wet.'],
@@ -715,6 +715,8 @@ function board(game,root,modal){
   const narrative=`<section class="mf-stack mf-outcome${won?'':' mf-loss'}">
     <div class="mf-label">${won?end?'Chapter I   /   Aava outbound':'Flight complete':'Signal lost'} &nbsp; / &nbsp; ${label(d)} <span>${name(d)}${!won&&record?' · Wave '+record.wave+' / '+record.stages:''}</span></div>
     <h2>${won?d.title:record?.summary.title||why}</h2><p>${won?d.after:notes}</p>
+    ${won&&d.id==='M11'?'<div class="mf-stamp mf-warning">Boarding on hold · Sini Laine needs clearance on the manifest</div>':''}
+    ${end?'<div class="mf-stamp">Passenger confirmed · Sini Laine is aboard</div>':''}
     ${history?'':shelterTip(d)}
     ${record&&!won?'<div class="mf-logline">'+G.debrief.summary(record)+log+'</div>':''}
     ${end?'<div class="mf-player" aria-live="polite"></div>':''}

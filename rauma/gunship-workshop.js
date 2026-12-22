@@ -191,6 +191,10 @@ const css=`
 #nf .bay-dots i.service{background:#a5bac4}
 #nf .bay-have .bay-dots i.service{background:var(--teal)}
 #nf .bay-spec{text-align:center;justify-content:center;gap:13px;padding:15px;align-items:center;background:transparent;border:1px dashed #b6dadd3d}
+#nf .bay-spec.bay-rack{gap:clamp(3px,.6vh,8px);padding:5px;overflow:auto;justify-content:safe center}
+#nf .bay-rack button{width:93%;display:flex;justify-content:space-between;padding:clamp(3px,.6vh,8px) 7px;border-radius:4px;font:650 clamp(10px,.87vw,15px)/1.2 var(--mono);color:#bacbd1;border:1px solid #718a924f}
+#nf .bay-rack button[aria-pressed=true]{color:var(--teal);background:#83dad115;border-color:#76d6c77a}
+#nf .bay-rack button:hover{border-color:var(--gold)}
 #nf .bay-spec>strong{font:650 clamp(14px,1.5vw,26px)/1 var(--mono);letter-spacing:-.04em}
 #nf .bay-spec small{color:#a7bac3;font:500 clamp(12px,.95vw,16px)/1.32 -apple-system,Helvetica,Arial;letter-spacing:.01em;text-transform:none;text-align:center;max-width:18ch;text-wrap:balance}
 #nf .bay-read{display:flex;flex-direction:column;padding:0 0 2px;min-width:0}
@@ -876,6 +880,16 @@ const subtitles=['Aircraft systems','Rotary','Cannon','Howitzer','Ground equipme
   const cells=n.map(card).join('')
   if(!group||group===4)return cells
   const id=bank.data.round
+  if(choice&&n.some(k=>Object.hasOwn(rounds,k)&&rank(bank.data,k))){
+   const d=bank.data,enabled=G.hangar.cycleList(d)
+   const buttons=Object.keys(rounds).filter(k=>k==='plain'||rank(d,k)).map(k=>{
+    const code=k==='plain'?G.hangar.powerNames[rank(d,'he120')]:G.hangar.letter[k]
+    const on=enabled.includes(k),only=on&&enabled.length===1
+    return ctrl('rack-'+k,'<b>'+code+'</b><span>'+(only?'Only':on?'Unload':'Add')+'</span>','bay-toggle',
+     'aria-pressed="'+on+'" title="'+(only?'Keep one round loaded':on?'Unload ':'Add ')+(!only?code:'')+'"'+(only?' disabled':''))
+   }).join('')
+   return cells+'<div class="bay-spec bay-rack"><span class="bay-meta">Ammo cycle</span>'+buttons+'</div>'
+  }
   const head=choice?(id==='plain'?G.hangar.powerNames[rank(bank.data,'he120')]:G.hangar.letter[id]):subtitles[group]
   const desc=choice?(n.some(k=>Object.hasOwn(rounds,k)&&rank(bank.data,k))?'Press '+group+' again to change and reload':'Standard power upgrades apply automatically'):'Fitted across all missions.'
   return cells+`<div class="bay-spec"><span class="bay-meta">${choice?'Loaded':names[group]}</span><strong>${head}</strong><small>${desc}</small></div>`
@@ -901,7 +915,7 @@ const subtitles=['Aircraft systems','Rotary','Cannon','Howitzer','Ground equipme
    <p>${k.desc}</p>
    <p class="bay-engineering">${sonic?(n?'Fitted · '+charges[d.charge].name+' · '+charges[d.charge].radius+' m · '+charges[d.charge].seconds+' s':'One slot · Three tiers'):more||k.detail}</p>
    <div class="bay-step">${sonic?G.hangar.tiers.map((id,i)=>`<span class="${n===i+1?'current':n===i?'next':''}"><em>${charges[id].name}</em><b>${charges[id].radius} m · ${charges[id].seconds} s</b></span>`).join(''):stages.map((s,i)=>`<span class="${n===i?'current':n+1===i?'next':''}"><em>${n===i?'Current':n+1===i?'Next':n>i?'Previous':'Final'}</em><b>${s}</b></span>`).join(icon('right',13))}</div>
-   <div class="bay-footnote" role="status">${bank.volatile?'Session only. Storage is unavailable.':status?'<b>'+status+'</b>':hint||(canSelect?'Press '+group+' again to cycle · '+(selected==='plain'?G.hangar.powerNames[rank(d,'he120')]:rounds[selected]):(group?'Shared by Story and Open World.':'Fitted for every flight.'))}</div>
+   <div class="bay-footnote" role="status">${bank.volatile?'Session only. Storage is unavailable.':status?'<b>'+status+'</b>':hint||(canSelect?'Loaded · '+(selected==='plain'?G.hangar.powerNames[rank(d,'he120')]:rounds[selected]):(group?'Shared by Story and Open World.':'Fitted for every flight.'))}</div>
    <div class="bay-buttons">${buy}${select}</div></div>`
  }
  function refresh(){
@@ -984,6 +998,9 @@ const subtitles=['Aircraft systems','Rotary','Cannon','Howitzer','Ground equipme
    }else status='Account refreshed. Check the current fit.'
   }else if(type==='failsafe'&&id===which&&group===4&&charges[id]){
    if(!bank.setFailsafe(id,!bank.data.failsafe))status='Check the fitted charge.'
+  }else if(type==='rack'&&group===3){
+   if(bank.toggleRound(id))status=G.hangar.cycleList(bank.data).length===1?'One type loaded. Cycling off.':'Ammo cycle updated.'
+   else status='Keep one type loaded.'
   }else if(type==='load'&&bank.select(id,group-1))status=(id==='plain'?G.hangar.powerNames[rank(bank.data,'he120')]:rounds[id])+(game.isTitle?' selected.':' · Reload on resume')
   refresh();render()
  }

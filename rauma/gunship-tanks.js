@@ -5,11 +5,11 @@
 const V=THREE.Vector3,{clamp}=THREE.MathUtils
 G.tanks=function(records,renderer,{snapshot,changed,addMark,streetWalls,scorch}){
  const units=new Map(),queue=new Map()
- let clock=0,after=0
+ let clock=0,after=0,fall=null
  function bind(part,spec,loaded){
   const k=clamp(Math.cbrt(spec.r*spec.r*spec.h)/14,.3,1.52)
   const unit={...spec,key:'tank:'+spec.id,part,k,radius:14+26*k,
-   armour:2+(k>.43)+(k>1),marks:[],down:false}
+   armour:spec.stack?8:2+(k>.43)+(k>1),marks:[],down:false}
   part.layer='tank';part.tank=unit
   units.set(unit.key,unit)
   if(loaded)read(unit)
@@ -47,7 +47,7 @@ G.tanks=function(records,renderer,{snapshot,changed,addMark,streetWalls,scorch})
   const from=p.clone();from.z=u.z+2.6
   let clear
   for(const v of units.values()){
-   if(u===v||v.down||Math.abs(v.z-u.z)>6)continue
+   if(v.stack||u===v||v.down||Math.abs(v.z-u.z)>6)continue
    const dx=v.x-u.x,dy=v.y-u.y,d=Math.hypot(dx,dy),gap=Math.max(0,d-u.r-v.r)
    if(gap>3.1+u.k*6.4)continue
    const reach=d-v.r*.85
@@ -81,6 +81,35 @@ G.tanks=function(records,renderer,{snapshot,changed,addMark,streetWalls,scorch})
   game.hitConfirm=.23
   after=Math.max(after,clock+.65)
  }
+ // The concrete stack implodes into a short broken stump. Never feed
+ // it into the fuel chain or touch the conveyor in the same mesh.
+ function settleStack(){
+  if(!fall)return
+  fold(fall.u);fall=null
+ }
+ function breakStack(u,game,p){
+  snapshot(u.part);u.part.patch?.clear()
+  u.down=true;u.marks=[]
+  records.put({key:u.key,down:true})
+  fall={u,start:clock}
+  after=Math.max(after,clock+2.3)
+  game.fx.collapse(p)
+  game.groundSound(p,'fracture','building_collapse',game.pan(p))
+  game.hitConfirm=.23
+ }
+ function sink(game){
+  const {u,start}=fall,a=u.part,src=a.original.position
+  const f=Math.min(1,(clock-start)/2.3),sink=(u.h-2)*f*f
+  for(let i=a.first,j=0;i<a.last;i++,j+=3){
+   const z=src[j+2],h=Math.max(0,z-u.z)
+   a.attrs.position.setZ(i,z-Math.min(sink,h*.98))
+  }
+  a.pages=null;changed(a);renderer.shadowMap.needsUpdate=true
+  if(f===1){
+   game.fx.collapse(new V(u.x,u.y,u.z+1))
+   settleStack()
+  }
+ }
  function hit(contact,weapon,game){
   const u=units.get(contact.tank)
   if(!u)return false
@@ -89,7 +118,11 @@ G.tanks=function(records,renderer,{snapshot,changed,addMark,streetWalls,scorch})
    game.groundSound(contact.p,'hit',0,false,game.pan(contact.p))
    return true
   }
-  if(weapon||u.marks.length+1>=u.armour)detonate(u,game,false)
+  const count=u.marks.length+1
+  if(u.stack?(weapon===2||weapon===1&&count>=2||count>=u.armour):(weapon||count>=u.armour)){
+   if(u.stack)breakStack(u,game,contact.p)
+   else detonate(u,game,false)
+  }
   else{
    const mark={p:contact.p.toArray(),n:contact.n.toArray(),r:1.75,spin:Math.random()*6.28}
    u.marks.push(mark);records.put({key:u.key,marks:u.marks.slice()})
@@ -103,6 +136,7 @@ G.tanks=function(records,renderer,{snapshot,changed,addMark,streetWalls,scorch})
  function step(dt,game){
   if(!(dt>0))return
   clock+=dt
+  if(fall)sink(game)
   if(!queue.size)return
   // Stagger members of a dense group, even after a slow frame.
   let at=Infinity,key
@@ -113,7 +147,7 @@ G.tanks=function(records,renderer,{snapshot,changed,addMark,streetWalls,scorch})
   if(u&&!u.down)detonate(u,game,true)
   for(const [id,due] of queue)if(due<clock+.17)queue.set(id,clock+.17)
  }
- function stop(){queue.clear();after=clock}
+ function stop(){settleStack();queue.clear();after=clock}
  function reset(){
   stop()
   for(const u of units.values()){u.down=false;u.marks=[];u.part.pages=null}

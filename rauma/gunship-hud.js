@@ -1,7 +1,7 @@
 // The glass stays sharp when the scene pass is dynamically scaled.
 ;(function(G){
 'use strict'
-G.build=97
+G.build=105
 const icons={
  chart:'M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3z M9 2v17M15 5v17',
  settings:'M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10M11 5a2 2 0 11-4 0 2 2 0 114 0m6 7a2 2 0 11-4 0 2 2 0 114 0m-6 7a2 2 0 11-4 0 2 2 0 114 0',

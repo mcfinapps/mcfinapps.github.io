@@ -1108,7 +1108,7 @@ G.effects=function(env){
   if(rand()<.4)emit(0,to,0,0,.45,.5,.28,0,.31,.098)
  }
  function gather(p,radius,duration,height){pressure(p,radius,duration,true,height,32)}
- function pressure(p,radius,duration,heavy,height,mode=23,age=0){
+ function pressure(p,radius,duration,heavy,height,mode=23,age=0,damageRadius){
   const con=mode===26,heat=mode===27
   const r=radius*(con?1.12:1)
   const h=p.clone()
@@ -1139,16 +1139,19 @@ G.effects=function(env){
   waves.push({p:h,start:t-age,duration,r,heavy,sonic:mode===28,force:heat?.075:con?1.22:1})
   // The non-destructive pulse refracts the scene but produces no ejecta.
   if(mode===28)return
+  // Dust rises behind the crest. Leave room for outward travel and puff growth.
+  const dustRadius=mode===23&&damageRadius?Math.min(r,damageRadius):0
+  const skirt=dustRadius?.68*dustRadius/r:1
   const count=heavy?(max<2000?58:86):19
   const turn=rand()*TAU
   for(let i=0;i<count;i++){
-   const a=turn+TAU*(i+rand())/count,f=heavy?.51+.36*rand()+.075*Math.sin(9*a):rand()*.62+.29
+   const a=turn+TAU*(i+rand())/count,f=skirt*(heavy?.51+.36*rand()+.075*Math.sin(9*a):rand()*.62+.29)
    const delay=duration*(1-Math.sqrt(1-f))
    const x=Math.cos(a),y=Math.sin(a)
    const spot=new V(p.x+x*f*r,p.y+y*f*r,p.z+.22)
    if((heavy||con||heat)&&height)spot.z=height(spot.x,spot.y)+.54
-   const speed=heavy?7+rand()*12:4+rand()*3
-   const size=heavy?4.8+rand()*5.6:1.55*(1+rand())
+   const speed=dustRadius?dustRadius*(.08+.11*rand()):heavy?7+rand()*12:4+rand()*3
+   const size=dustRadius?dustRadius*(.10+.10*rand()):heavy?4.8+rand()*5.6:1.55*(1+rand())
    const lifetime=heavy?.77+rand()*.98:.56+rand()*.72
    if(heat){
     emit(i%3?25:1,spot,x*speed*.27,y*speed*.27,2.4+rand()*4,size*(.39+.32*rand()),lifetime*.71,1,.97,delay)
@@ -1292,7 +1295,7 @@ G.effects=function(env){
   }
   ignite(p,Math.min(11.5,r*.25),6.8+.9*k,u.key)
  }
- function burst(p,size,water=false,linger=0,structure=null,round){
+ function burst(p,size,water=false,linger=0,structure=null,round,damageRadius){
   const k=size/8
   if(water){
    const h=p.clone();h.z+=.45
@@ -1341,9 +1344,10 @@ G.effects=function(env){
    // on a sustained sweep, with gaps through which targets stay visible.
    const a=rand()*TAU,x=Math.cos(a),y=Math.sin(a)
    emit(1,lip,x*.65,y*.65,4.2,1.08+rand()*.36,.088,0,1.44)
-   emit(18,lip,x*1.56,y*1.56,4.4+rand()*1.5,1.34+rand()*.65,.75+rand()*.46,3.3,.52)
-   emit(18,lip,-x*2.35,-y*2.35,2.1+rand()*2.9,1.5,.51+rand()*.24,4.2,.56,.022)
-   emit(0,lip,.71+x*.46,-.36,2.24,1.4+rand()*.36,.92+rand()*.5,0,.24,.063)
+   const spread=damageRadius?damageRadius/4.2:1
+   emit(18,lip,x*1.56*spread,y*1.56*spread,4.4+rand()*1.5,(1.34+rand()*.65)*spread,.75+rand()*.46,3.3,.52)
+   emit(18,lip,-x*2.35*spread,-y*2.35*spread,2.1+rand()*2.9,1.5*spread,.51+rand()*.24,4.2,.56,.022)
+   emit(0,lip,(.71+x*.46)*spread,-.36*spread,2.24,(1.4+rand()*.36)*spread,.92+rand()*.5,0,.24,.063)
    for(let j=0;j<5;j++){
     const a=rand()*TAU,r=2+rand()*5.7,v=3.3+rand()*5.2
     emit(3,lip,Math.cos(a)*r,Math.sin(a)*r,v,.075+rand()*.117,v/11,22,.88)
@@ -1351,7 +1355,7 @@ G.effects=function(env){
    for(let j=0;j<2;j++)emit(2,lip,rand()*18-9,rand()*18-9,6+rand()*11,.11,.09+rand()*.08,16,1.09)
    return
   }
-  plume.burst(p,size)
+  plume.burst(p,size,round,damageRadius)
   // Solid fragments with ballistic ash trails, followed by slower
   // masonry and a few incandescent sparks breaking from the core.
   const chunks=heavy?49:17

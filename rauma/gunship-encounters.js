@@ -229,9 +229,59 @@ G.encounters=function(game,radio,kill){
   lane(r,u)
   if(w.stop)fx.ignite(u.p,1.95,6,'scrap:'+u.p.x+':'+game.t,true)
  }
+ // Pick a short, dry run to a wall or a clear shoulder. Each survivor
+ // chooses separately. Keep the route back so nobody snaps to the road.
+ function scatter(r,u,p){
+  if(u.run||u.vehicle||u.down||!u.hp||u.p.distanceToSquared(p)>48**2||r.age<(u.duckUntil||0))return
+  const origin=u.p.clone();origin.z+=1
+  const room=world.streetWalls(origin),away=atan2(u.p.y-p.y,u.p.x-p.x)
+  const side=u.index%2?1:-1
+  let best=-Infinity,dest
+  for(const turn of [1.12,-1.12,.42,-.42,1.76,-1.76]){
+   const angle=away+turn*side,reach=room(origin,angle,16,1.1)
+   if(reach<3)continue
+   const distance=min(reach,9+random()*5),v=u.p.clone()
+   let safe=true
+   for(let j=1;j<=Math.ceil(distance);j++){
+    const step=min(distance,j)
+    v.x=origin.x+cos(angle)*step;v.y=origin.y+sin(angle)*step
+    const z=world.floor(v.x,v.y)+.07
+    if(!Number.isFinite(z)||abs(z-v.z)>1.1||world.wet(v.x,v.y)){safe=false;break}
+    v.z=z
+   }
+   if(!safe||r.gang.list.some(o=>o!==u&&o.hp&&(o.run?.dest||o.p).distanceToSquared(v)<4**2))continue
+   const score=(reach<=distance+.1?11:0)+distance*.5+v.distanceTo(p)*.3+random()*2
+   if(score>best){best=score;dest=v}
+  }
+  u.duckUntil=r.age+2
+  if(dest){
+   u.run={home:u.p.clone(),dest,wait:.12+random()*.32,hold:1.6+random()*3,returning:false}
+   u.aim=u.flash=0
+  }
+ }
+ function maneuver(r,u,dt){
+  const run=u.run
+  if((run.wait-=dt)>0)return
+  const goal=run.returning?run.home:run.dest
+  const dx=goal.x-u.p.x,dy=goal.y-u.p.y,d=hypot(dx,dy)
+  if(d>.03){
+   u.jog=run.returning?3.5:5.2
+   const f=min(1,dt*u.jog/d)
+   u.face=atan2(dy,dx);u.stride+=dt*u.jog*3.25
+   u.p.x+=dx*f;u.p.y+=dy*f;u.p.z=world.floor(u.p.x,u.p.y)+.07
+   return
+  }
+  u.jog=0
+  if(run.returning){u.run=null;u.duckUntil=r.age+1.5}
+  else if((run.hold-=dt)<=0)run.returning=true
+ }
  function blast(f,radius){
   if(!op||op.end||!game.practice&&!op.mission||f.sonic||f.doused)return
   const r=op
+  if(r.mission&&!f.scattered&&!f.secondary&&!f.fuel){
+   f.scattered=true
+   for(const u of r.gang.list)scatter(r,u,f.p)
+  }
   for(const u of r.units){
    if(u.safe||!u.hp&&!u.vehicle||f.seen.has(u))continue
    const gap=distance(u,f.p)
@@ -544,7 +594,7 @@ G.encounters=function(game,radio,kill){
   }else unit(gang,'pickup',0,-1.62,true)
   const count=raid?({F16:3,F19:4,F23:5,F27:5})[d.id]:d.id==='F28'?4:2
   for(let i=0;i<count;i++){
-   const offset=raid?[2,8,16,-14,-27][i]:[6,10,16,24][i]
+   const offset=(raid?[1,10,19,-14,-30][i]:[6,16,26,34][i])+(random()-.5)*3
    unit(gang,'raider',offset,(i%2?1:-1)*(raid?.75:2.1),true)
   }
   crew.speed=gang.speed=0
@@ -609,12 +659,15 @@ G.encounters=function(game,radio,kill){
     // Let the approaching pickup peel off on the shoulder. The rescue
     // column itself is owned by the mission, never a duplicate model.
     const threat=blue[0]&&blue[0].p.distanceTo(gang.list[0].p)<64
-    if(threat||gang.cursor<span*.56)r.stopped=true
+    if(threat||gang.cursor<span*.56||gang.list.some(u=>u.hp&&u.run))r.stopped=true
     gang.speed=blue.length&&!r.stopped?gang.pace:0
     gang.cursor-=gang.speed*dt
    }
    if(!r.complete){
-    for(const u of gang.list)if(u.hp&&!u.down)place(r,gang,u,dt)
+    for(const u of gang.list)if(u.hp&&!u.down){
+     if(u.run)maneuver(r,u,dt)
+     else place(r,gang,u,dt)
+    }
     if(raid){
      if(!r.inside)for(const u of crew.list)if(u.hp){
       for(const m of mobs){
@@ -638,6 +691,7 @@ G.encounters=function(game,radio,kill){
     }
     if(!u.hp||u.down||u.inside||r.inside||r.complete)continue
     if(u.red)r.lastHostile=r.age
+    if(u.run&&(u.jog||u.run.wait>0))continue
     if((u.ready-=dt)<=0&&r.age>=5)shoot(r,u,u.red?blue:gang.list,mobs)
    }
    rig.journey(r)

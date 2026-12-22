@@ -1736,10 +1736,12 @@ function districtDetails(push,addBeam,parking,interactive=false){
  // A separate stack on the mill skyline. Keep its narrow footprint
  // separate from the shelter so it cannot change the limits of a hit.
  {
-  at(-2485.2,-1745.1,0)
+  const stackZ=elevation(-2485.2,-1745.1)
+  at(-2485.2,-1745.1,0,stackZ)
   ring(0,0,-1.45,5.48,119.24,4.52,'bfb5a4',12)
   ring(0,0,117.79,4.81,2.38,4.81,'938978',12)
   ring(0,0,120.17,4.08,.04,4.08,'5a5756',12)
+  const stackEnd=types.length
   // Enclosed chip belt across the truck court, on twin splayed frames.
   at(-2733,-1925,-5.92)
   beam([0,0,6],[216,0,34],3.08,'b1bdb9')
@@ -1754,7 +1756,10 @@ function districtDetails(push,addBeam,parking,interactive=false){
    const x=p.getX(j)+2485.2,y=p.getY(j)+1745.1,d=hypot(x,y)
    g.attributes.normal.setXYZ(j,x/d,y/d,.008)
   }
-  add(g,{label:'Maanpääntie • piippu',regional:true})
+  add(g,{label:'Maanpääntie • piippu',regional:true,reservoirs:interactive?[
+   ['',stackEnd,null,{id:1258499003,stack:true,x:-2485.2,y:-1745.1,z:stackZ,h:120.21,r:5.48}],
+   ['',p.count]
+  ]:undefined})
  }
  play(-571,179);play(-969,-103);play(-51,1236)
  view('Keskuspuisto',-555,182,2,18,30,75)

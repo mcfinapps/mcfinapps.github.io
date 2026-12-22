@@ -267,6 +267,7 @@ G.start=function(env){
  const draw=sensors(env),held=new Set(),rays=new T.Raycaster(),ndc=new T.Vector2()
  const ship=G.airframe(),fx=G.effects(env),sound=G.audio(),world=G.destruction(env)
  const base=new V(),beacon=new V(),focus=new V(),offset=new V()
+ let syncMouse=true,aimWidth=innerWidth,aimHeight=innerHeight
  const pivot={x:0,y:0,goal:0},zoomShift=new V(),zoomEye=new V()
  const rounds=[],texts=[],aim={x:innerWidth*.5,y:innerHeight*.5}
  const game={env,base,beacon,ship,fx,sound,world,aim,guns,optics,focus,held,rounds,texts,detailEye:new V(),slew:0,
@@ -367,6 +368,7 @@ G.start=function(env){
  }
  function pan(p){return clamp(p.clone().project(camera).x,-1,1)}
  function release(){
+  syncMouse=true
   handling.stop()
   aim.edgeMouse=false
   held.clear();keyFire=false;game.trigger=false;game.queued=0
@@ -484,6 +486,8 @@ G.start=function(env){
  function takeStation(leg){
   if(!recordReady||rounds.length||world.tanks.pending)return
   if(leg.mission.chapter){
+   // Finish the return from the exterior camera even on very short hops.
+   if(airView.active)return
    const d=leg.mission.chapter
    if(leg.autoStart&&!campaign.book.choose){
     if(!startStory(d)){patrol.cancel();notice('Mission unavailable   /   Check the map',3)}
@@ -533,8 +537,10 @@ G.start=function(env){
   if(!patrol.episode(d)||campaign.book.choose||campaign.book.stale)return false
   if(!game.isTitle)clock.save()
   if(!campaign.prepare(d))return false
+  const overhead=!game.isTitle&&game.practice&&patrol.leg?.mission?.chapter===d
   campaign.home.world=true;patrol.clear()
-  launch(false)
+  if(overhead)patrol.snapshot()
+  launch(false,false,false,null,null,overhead)
   return true
  }
  function returnToWorld(next=null){
@@ -557,7 +563,7 @@ G.start=function(env){
   if(newSortie)clock.preview(game.site)
   ui.updateSector()
  }
- function launch(free,retry=false,resume=false,start=null,next=null){
+ function launch(free,retry=false,resume=false,start=null,next=null,overhead=false){
   game.recorder.end(null,'',retry?'restart':'leave')
   if(free&&!start&&!resume){
    if(game.isTitle){
@@ -567,7 +573,7 @@ G.start=function(env){
   }
   const site=retry&&game.route?{...game.route.target,frozen:game.site.frozen}:game.site
   if(campaign.run)G.special.frame(game)
-  const task={pending:!free,run:paths=>startFlight(free,paths,retry,resume,start,next)}
+  const task={pending:!free,overhead,run:paths=>startFlight(free,paths,retry,resume,start,next,overhead)}
   if(!free)world.ready.then(()=>{
    if(!campaign.run&&!game.route){
     // Recheck at commitment, after any rounds in flight and after the
@@ -586,7 +592,8 @@ G.start=function(env){
   })
   transfer(task)
  }
- function startFlight(free,paths,retry,resume,start,next){
+ function startFlight(free,paths,retry,resume,start,next,overhead){
+  const arrival=overhead&&focus.clone()
   const fromMenu=game.isTitle
   if(fromMenu||retry||campaign.run)swarm.support.withdraw()
   const carry=!fromMenu&&(resume||patrol.active||retry&&!campaign.run)
@@ -608,10 +615,11 @@ G.start=function(env){
   beacon.copy(base);beacon.z+=7
   focus.copy(beacon);offset.set(0,0,0)
   game.angle=site.theta
-  patrol.apply()
+  if(!overhead)patrol.apply()
   clock.start(game.site,carry)
   // Start on daylight optics. Weather advice is advisory and the
   // operator's choice persists through every subsequent sector.
+  syncMouse=true;aim.edgeMouse=false;pivot.goal=0
   aim.x=innerWidth*.5;aim.y=innerHeight*.5;aim.risk=aim.sampleUntil=aim.edgeTime=aim.deniedUntil=0;aim.blocked='';aim.limited=false
   vehicles.settle();harbour.settle();cranes.settle();roadside.settle();timber?.settle()
   world.tanks.stop();texts.length=rounds.length=0;fx.clear()
@@ -625,6 +633,12 @@ G.start=function(env){
    if(!ok)notice('Route unavailable   /   Press M for the map',3)
   }
   swarm.reset(paths);world.wet(site.x,site.y)
+  if(overhead){
+   // Mission setup can move the base onto a convoy or ship. Reuse the
+   // live lens and orbit after setup, then ease onto that base normally.
+   patrol.apply()
+   focus.copy(arrival)
+  }
   if(free){
    airView.overview()
    patrol.remember()
@@ -655,7 +669,7 @@ G.start=function(env){
  function transfer(task){
   if(transition)return
   release();transition={t:0,task}
-  sound.transition()
+  if(!task.overhead)sound.transition()
  }
  function setWeapon(n){
   if(n<0||n>=guns.length||n===game.weapon)return
@@ -1072,10 +1086,10 @@ G.start=function(env){
    const radius=w.size
    if(i===2)fx.overload(p,w.round==='ember'?.39:water&&!cracked?.48:1)
    if(water&&ice.active&&!cracked&&!ice.open(p.x,p.y))fx.emit(4,p,0,0,3.8,1.63,.43,11,.88)
-   else fx.burst(p,radius,water,0,hit.id,w.round)
+   else fx.burst(p,radius,water,0,hit.id,w.round,w.radius)
    if((!water||cracked)&&groundHit&&i>0){
     const type=w.round==='wave'?26:w.round==='ember'?27:23
-    fx.pressure(p,w.waveRadius??w.radius,w.waveTime,i===2,water?null:world.floor,type)
+    fx.pressure(p,w.waveRadius??w.radius,w.waveTime,i===2,water?null:world.floor,type,0,w.radius)
    }
    if(groundHit&&w.fireTime&&!water)fx.incendiary(p,w.radius,w.fireTime,world.floor,world.wet,effect?.surface)
    if(effect)for(const burn of effect.burns){
@@ -1098,7 +1112,8 @@ G.start=function(env){
     if(i||serial%8===0)handling.ground(p,'fracture','debris_masonry',pan(p))
    }
    if(closeReport)sound.radioHit(i,water&&!cracked,pan(p))
-   else handling.ground(p,'hit',i,water&&!cracked,pan(p))
+   // +2 dB on the returning 25/40 mm reports only.
+   else handling.ground(p,'hit',i,water&&!cracked,pan(p),i<2?.73*10**(2/20):undefined)
    if(game.practice){
     game.feedback=hit.unit?(hit.unit.wreck?'Wreck hit':hit.unit.red?'Hostile hit':'Friendly hit'):hit.vehicle?'Vehicle hit':hit.layer==='furniture'?'Direct hit':hit.loose?(hit.layer==='boat'?'Vessel hit':hit.layer==='crane'?'Crane hit':'Container hit'):bridge?(bridge.broken?'Span down':'Span hit'):cracked?'Ice breached':water?(ice.active&&!ice.open(p.x,p.y)?'Ice':'Splash'):hit.id?(effect?.section===2?'Section down':(effect?.section?'Section   ':'Structure   ')+Math.round(100*(effect?.loss||0))+'% damage'):hit.layer==='fixture'?'Contact':'Ground impact'
     game.feedbackEnd=game.t+1.12
@@ -1167,7 +1182,7 @@ G.start=function(env){
   if(game.route&&!swarm.ending&&flight.track(dt,offset))arrive()
   air.tick(dt);signals.tick(dt)
   sound.power(.62*progress+.38*game.altitude.rate/137)
-  const speed=(held.has('shift')?580.5:222)*dt/game.zoom
+  const speed=(held.has('shift')?580.5:222)*1.15*dt/game.zoom
   const finalApproach=game.practice&&patrol.leg?.mission&&patrol.leg.path.duration-patrol.leg.elapsed<1.6
   if(finalApproach&&airView.open&&!patrol.leg.returning){
    patrol.leg.returning=true;view(false,true)
@@ -1175,9 +1190,11 @@ G.start=function(env){
   if(!finalApproach&&!airView.active){
    let x=held.has('d')-held.has('a'),y=held.has('w')-held.has('s')
    if(!x&&!y&&aim.edgeMouse&&!panning&&!touches.size&&!game.overFlightControls?.(aim.x,aim.y)){
-    const band=clamp(Math.min(innerWidth,innerHeight)*.065,26,88)
-    x=clamp((aim.x-innerWidth+band)/band,0,1)-clamp((band-aim.x)/band,0,1)
-    y=clamp((band-aim.y)/band,0,1)-clamp((aim.y-innerHeight+band)/band,0,1)
+    // Ease in equally on all sides. Reach a useful speed before the
+    // pointer enters the macOS fullscreen toolbar activation zone.
+    const band=clamp(Math.min(innerWidth,innerHeight)*.14,56,200)
+    x=smoothstep(aim.x,innerWidth-band,innerWidth)-smoothstep(band-aim.x,0,band)
+    y=smoothstep(band-aim.y,0,band)-smoothstep(aim.y,innerHeight-band,innerHeight)
     const scale=Math.max(1,Math.hypot(x,y))
     x/=scale;y/=scale
    }
@@ -1237,7 +1254,14 @@ G.start=function(env){
   if(!game.chase)camera.updateProjectionMatrix()
  }
  function update(dt,now){
-  if(transition){
+  if(transition?.task?.overhead){
+   // Already on target. Hold the final view (or briefing) until paths
+   // are ready, without a second launch fade or a frame of menu camera.
+   const task=transition.task
+   if(recordReady&&!task.pending){
+    transition=null;pause(false);task.run(task.paths)
+   }
+  }else if(transition){
    transition.t+=dt
    if(transition.task&&transition.t>.365){
     if(!recordReady||transition.task.pending)transition.t=.365
@@ -1363,8 +1387,24 @@ G.start=function(env){
  function inFrame(e){
   return e.clientX>=0&&e.clientX<innerWidth&&e.clientY>=0&&e.clientY<innerHeight
  }
+ // The hidden OS cursor can still be over the briefing or exterior view.
+ // Reconcile that offset only as the player moves, never on a scroll or click.
+ function trackMouse(e){
+  const step=Math.hypot(e.movementX,e.movementY)
+  if(!step)return
+  const dx=e.clientX-aim.x,dy=e.clientY-aim.y,distance=Math.hypot(dx,dy)
+  if(syncMouse&&distance>Math.max(4,2*step)){
+   const f=.5*step/distance
+   aim.x=clamp(aim.x+e.movementX+dx*f,0,innerWidth-1)
+   aim.y=clamp(aim.y+e.movementY+dy*f,0,innerHeight-1)
+   aim.edgeMouse=true
+   return
+  }
+  setPointer(e)
+ }
  function setPointer(e){
   if(!inFrame(e))return false
+  syncMouse=false
   aim.edgeMouse=e.pointerType==='mouse'
   aim.x=e.clientX;aim.y=e.clientY
   return true
@@ -1400,7 +1440,8 @@ G.start=function(env){
   }
   if(e.button===2||e.button===1)panning={x:e.clientX,y:e.clientY,id:e.pointerId}
   else if(e.button===0){
-   setPointer(e);game.trigger=true;game.queued=game.t+.145
+   if(e.pointerType!=='mouse'||!syncMouse)setPointer(e)
+   game.trigger=true;game.queued=game.t+.145
   }
  })
  ui.flight.addEventListener('pointermove',e=>{
@@ -1443,7 +1484,9 @@ G.start=function(env){
    if(!e.movementX&&!e.movementY&&e.pointerType==='mouse')return
    if(!game.trigger&&game.overFlightControls?.(e.clientX,e.clientY))return
   }
-  if(!e.target.closest('button,.nf-pin-info'))setPointer(e)
+  if(e.target.closest('button,.nf-pin-info'))return
+  if(e.pointerType==='mouse')trackMouse(e)
+  else setPointer(e)
  })
  const lift=e=>{
   controlPointers.delete(e.pointerId)
@@ -1475,6 +1518,7 @@ G.start=function(env){
  ui.flight.addEventListener('wheel',e=>{
   if(!live())return
   stationTap=null;e.preventDefault()
+  syncMouse=true
   // The wheel also fires over pass-through overlays. Only real aiming
   // events move the sight. Never use a wheel's stale HUD coordinates.
   zoomBy(Math.exp(-clamp(e.deltaY*(e.deltaMode===1?.036:.0027),-.48,.48)))
@@ -1524,6 +1568,7 @@ G.start=function(env){
   if(k===' '){instant();keyFire=true;game.queued=game.t+.14;return}
   const cmd=({escape:'pause',p:'pause',h:'help',v:'sensor',c:'view',arrowup:'climb',arrowdown:'descend',r:'center',e:'reload',q:'payload',z:'pulse',n:'respond',
    '1':'weapon0','2':'weapon1','3':'weapon2'})[k]
+  if(cmd?.startsWith('weapon'))syncMouse=true
   if(cmd)action(cmd)
  },true)
  window.addEventListener('keyup',e=>{
@@ -1535,7 +1580,12 @@ G.start=function(env){
  }
  window.addEventListener('blur',suspend)
  document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()})
- window.addEventListener('resize',()=>{aim.x=innerWidth*.5;aim.y=innerHeight*.5})
+ window.addEventListener('resize',()=>{
+  if(!innerWidth||!innerHeight)return
+  aim.x*=innerWidth/aimWidth;aim.y*=innerHeight/aimHeight
+  aimWidth=innerWidth;aimHeight=innerHeight
+  syncMouse=true;aim.edgeMouse=false
+ })
  return game
 }
 })(window.Nightfall ||= {})

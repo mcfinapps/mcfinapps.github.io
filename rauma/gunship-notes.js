@@ -221,7 +221,7 @@ function catalog(game){
   'Wait for space between the carrier and the friendly diamonds. Recover the bag before it disappears.',[
    ['Marker','Coral triangle'],['Type','Human'],['Health','15 HP'],['Theft','5.5 seconds'],['Carrier','Yellow pack'],['Recovery','12 seconds']])
  row('enemy-11',5,'Bandits','Hostile   /   Mounted',['enemy',11],
-  'Bandits block the road with an armed pickup. A second truck sometimes follows. The two who jump out can still rob the convoy if their truck is disabled.',
+  'Bandits guard stolen supplies and ambush convoys. On missions, a nearby impact sends them running for cover. Watch for muzzle flashes as they stop to fire. On patrol, the crew can still rob a convoy after you disable their pickup.',
   'Watch the shoulder for dismounts. Let the truck clear friendly traffic before engaging.',[
    ['Marker','Coral triangle'],['Type','Human'],['Vehicles','1–2 pickups'],['Dismounts','2 bandits'],['Pickup','82 HP'],['Bandit','20 HP']])
  const gear=G.hangar.fit(game.hangar.bank.data)

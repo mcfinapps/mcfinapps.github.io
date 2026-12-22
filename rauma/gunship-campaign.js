@@ -108,15 +108,19 @@ function profile(d){
  if(d.kind==='search'||d.kind==='sweep')return {name:demand(d),ranks:[],stages:[],pace:1,strength:d.kind==='search'?2:38}
  const source=d.side?(optionalRanks[n-6]||flights[n-1]):columns[d.id]||closing[d.id]||flights[d.core-1]
  const spacing=({M02:25,M03:23,F06:23,F08:22,F09:21,M10:15,F27:17,F28:14,M12:15})[d.id]||(!d.side&&n>=6?(d.kind==='raid'?22:d.kind==='road'?19:[22,21,19,23,23,22,22][(d.core||n)-6]):0)
+ // More overlapping approaches late in the campaign. Preserve the last bus
+ // and give the boarding operation a smaller increase than the finale.
+ const pressure=({F20:.08,M09:.10,F22:.12,F23:.06,F24:.12,F25:.14,M10:.14,F27:.08,M11:.05,M12:.16})[d.id]||0
  const ranks=source.map((wave,j)=>wave.split(' ').map((group,i)=>{
   const t='wrjsbvcagl'.indexOf(group[0])
-  const count=Number(group.slice(1))
+  const baseCount=Number(group.slice(1))
+  const count=baseCount+(j&&t!==8?round(baseCount*pressure):0)
   // Leave an opening around the first hoist for an unmodified aircraft.
   const span=spacing?(j?spacing:spacing-6):d.kind==='road'?19:j?14:11
   // The first giant is the lesson. Give the crew an uninterrupted
   // approach before fast groups start following it.
   const announce=spacing&&wave.startsWith('g')&&i>0?(d.id==='M10'?21:17):0
-  return [announce+i*span/max(1,wave.split(' ').length-1)+(j?.78:2.4),t,count]
+  return [announce+i*span*(j?1-pressure:1)/max(1,wave.split(' ').length-1)+(j?.78:2.4),t,count]
  }))
  // A lift and an inbound patrol need distinct windows, even on a side call.
  const needed=G.atlas[d.site].goals.length+1

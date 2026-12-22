@@ -51,7 +51,7 @@ const css=`
 #nf-reel #gs-loader .film-play{padding:.8em 3.1em;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:.018em;line-height:1.2}
 @media(max-height:360px){#nf-reel #gs-loader .film-play{padding:.65em 2.8em}}
 #nf-reel .film-type{position:absolute;left:max(6.6vw,env(safe-area-inset-left));right:4%;bottom:max(10vh,env(safe-area-inset-bottom));text-align:left;text-transform:uppercase;font-size:clamp(14px,1.44vw,32px);line-height:1.74;letter-spacing:.054em;font-weight:650;color:#ffdda0;text-shadow:0 1px 5px #000,0 1px 25px #05131e}
-#nf-reel .film-chapter{position:absolute;inset:40% 0 auto;opacity:0;font-size:clamp(36px,6vw,104px);font-weight:650;letter-spacing:-.04em;text-shadow:0 2px 20px #000}
+#nf-reel .film-chapter{position:absolute;inset:65% 0 auto;opacity:0;font-size:min(15vh,clamp(36px,6vw,104px));font-weight:650;letter-spacing:-.04em;text-shadow:0 2px 20px #000}
 #nf-reel .film-chapter small{display:block;color:#ffda99;font:600 .28em monospace;letter-spacing:.3em}
 #nf-reel .film-type div{white-space:pre-wrap}
 #nf-reel .film-type div:first-child{color:#e6eeed;font-size:.82em;letter-spacing:.108em}

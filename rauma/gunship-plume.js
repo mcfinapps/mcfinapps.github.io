@@ -118,13 +118,16 @@ G.plume=function({scene,solar,sensorBand,camera}){
  geo.instanceCount=0;scene.add(mesh)
  const live=[],ordered=[]
  let clock=0
- function burst(p,size,round){
+ function burst(p,size,round,damageRadius){
   const heavy=round==='wave'||round==='ember'?size>=8:size>=10,scale=size/14.5,phase=r()*6.283
+  // Keep the vertical column, but fit rolling smoke and drift inside the impact footprint.
+  const lateral=damageRadius?Math.min(scale,damageRadius/34):scale
+  const drift=damageRadius?Math.min(1,damageRadius/24):1
   function lobe(phi,offset,up,width,power,delay,duration,drag,lift,opacity=1){
    if(live.length>=maxClouds)live.shift()
    live.push({a:clock+delay,life:duration,x:p.x,y:p.y,z:p.z+.38,
-    dx:cos(phi)*offset*scale,dy:sin(phi)*offset*scale,dz:up*scale,
-    width:width*scale,drag,lift:lift*scale,opacity,power,seed:r()*28,cooling:round==='ember'?(heavy?.69:1.45):heavy?1.59:2.43})
+    drift,dx:cos(phi)*offset*lateral,dy:sin(phi)*offset*lateral,dz:up*scale,
+    width:width*lateral,drag,lift:lift*scale,opacity,power,seed:r()*28,cooling:round==='ember'?(heavy?.69:1.45):heavy?1.59:2.43})
   }
   // Concussion vents across the street. The mass hugs the ground so
   // a knocked-down crowd stays visible behind the passing front.
@@ -194,8 +197,8 @@ G.plume=function({scene,solar,sensorBand,camera}){
    if(a>=q.life){live.splice(i,1);continue}
    if(a<0)continue
    const f=a/q.life,grow=1-exp(-q.drag*a)
-   q.cx=q.x+q.dx*grow+1.86*a
-   q.cy=q.y+q.dy*grow+.68*a
+   q.cx=q.x+q.dx*grow+1.86*a*q.drift
+   q.cy=q.y+q.dy*grow+.68*a*q.drift
    q.cz=q.z+q.dz*grow+a*q.lift
    q.depth=(camera.position.x-q.cx)**2+(camera.position.y-q.cy)**2+(camera.position.z-q.cz)**2
    q.r=q.width*(.13+.84*(1-exp(-12*a))+.99*f)

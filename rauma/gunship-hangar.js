@@ -24,7 +24,7 @@ function weapon(group,path,code,title,base,boost,desc,detail,recover){
  const {tile,stat,premium=0}=attributes[path]
  const id=path+[0,25,40,120][group],cost=75+(group-1)*5+premium
  return {...spec(id,group,tile,cost,code,title,stat,base,boost,desc,detail,recover),
-  path,stages:id==='box120'?1:2,upper:2*(cost+10)}
+  path,stages:id==='box120'?1:2,upper:2*(cost+10)+150}
 }
 // One slot. Tier IDs also identify Black rewards and legacy saves.
 // The first broadband transient in all three CAF masters is at 1.34 s.
@@ -156,12 +156,13 @@ function rewardFor(data,d){
  return id&&!data.recovered.includes(id)?id:''
 }
 const has=(data,id)=>tiers.includes(id)?sonicRank(data)>tiers.indexOf(id):data.owned.includes(id),payload=(data,id)=>Object.hasOwn(rounds,id)&&(id==='plain'||has(data,id))
+const cycleList=data=>Object.keys(rounds).filter(id=>payload(data,id)&&!data.unloaded?.includes(id))
 const rank=(data,id)=>id==='pulse'?sonicRank(data):!has(data,id)?0:data.mastered?.includes(id)?2:1
 const price=(data,id)=>id==='pulse'?(charges[tiers[sonicRank(data)]]?.cost||0):tiers.includes(id)?0:rank(data,id)===0?byId[id].cost:rank(data,id)<byId[id].stages?byId[id].upper:0
 const nat=(n,max=1e9)=>Number.isSafeInteger(n)&&n>=0?Math.min(max,n):0
 // Legacy crew entries are retired at their original credit prices.
 const retired={cool:120,feed:180,filter:135,shell:200,charge:185,wave40:110,ember40:130}
-const fresh=()=>({version:1,revision:0,credits:0,wins:0,flight:0,parts:0,owned:[],mastered:[],round:'plain',charge:'',failsafe:false,black:[],paid:[],recovered:[],last:null})
+const fresh=()=>({version:1,revision:0,credits:0,wins:0,flight:0,parts:0,owned:[],mastered:[],round:'plain',unloaded:[],charge:'',failsafe:false,black:[],paid:[],recovered:[],last:null})
 const storyCode=id=>/^(M(0[1-9]|1[0-2])|S(0[1-9]|1[0-6])|I0[1-6]|F(02|03|06|08|09|11|13|14|16|17|19|20|2[2-578]))$/.test(id)
 function unpack(raw){
  if(!raw)return null
@@ -182,6 +183,7 @@ function unpack(raw){
   d.failsafe=!!d.charge&&v.failsafe===true
   d.mastered=d.owned.filter(id=>byId[id].stages===2&&Array.isArray(v.mastered)&&v.mastered.includes(id))
   if(payload(d,v.round))d.round=v.round
+  d.unloaded=Object.keys(rounds).filter(id=>id!==d.round&&payload(d,id)&&Array.isArray(v.unloaded)&&v.unloaded.includes(id))
   // Discard any legacy 40 mm selector. Both light guns always use HE.
   d.paid=[...new Set(v.paid.filter(id=>typeof id==='string'&&storyCode(id)))]
   if(Array.isArray(v.black))d.black=[...new Set(v.black.filter(id=>typeof id==='string'&&/^B0[1-6]$/.test(id)))]
@@ -244,10 +246,22 @@ function account(store,key=KEY){
   if(data.failsafe!==enabled){data.failsafe=enabled;write()}
   return true
  }
+ function toggleRound(id){
+  refresh()
+  if(!payload(data,id))return false
+  if(data.unloaded.includes(id))data.unloaded=data.unloaded.filter(k=>k!==id)
+  else{
+   const next=cycleList(data).find(k=>k!==id)
+   if(!next)return false
+   data.unloaded.push(id)
+   if(id===data.round)data.round=next
+  }
+  write();return true
+ }
  function select(id,i=2){
   refresh()
   if(i!==2||!payload(data,id))return false
-  if(id!==data.round){data.round=id;write()}
+  if(id!==data.round){data.unloaded=data.unloaded.filter(k=>k!==id);data.round=id;write()}
   return true
  }
  function grant(id,r){
@@ -322,7 +336,7 @@ function account(store,key=KEY){
   return add
  }
  refresh()
- return {get data(){return data},get volatile(){return volatile},get damaged(){return damaged},refresh,owned,buy,select,setFailsafe,win,sync,newStory,pass}
+ return {get data(){return data},get volatile(){return volatile},get damaged(){return damaged},refresh,owned,buy,select,toggleRound,setFailsafe,win,sync,newStory,pass}
 }
 
 // Guns in handling.js are the old service reference. A station gets a
@@ -466,11 +480,11 @@ function create(game){
  }
  function next(){last=null;fired=ready=-Infinity}
  function canCycle(i){
-  return i===2&&!!data&&live().some(id=>Object.hasOwn(rounds,id))
+  return i===2&&!!data&&cycleList(data).length>1
  }
  function cycle(i=game.weapon){
   if(i!==2||game.weapon!==2||!canCycle(i))return
-  const options=Object.keys(rounds).filter(id=>payload(data,id))
+  const options=cycleList(data)
   const id=options[(options.indexOf(data.round)+1)%options.length]
   if(!bank.select(id))return
   data.round=id
@@ -551,5 +565,5 @@ function create(game){
   get armed(){return !!charge},get charge(){return charge},get recharge(){return cooldown()},
   get spent(){return cooldown()>0},get receipt(){return last},get net(){return flightPay}}
 }
-G.hangar={powerNames,tiers,installTier,charges,mode,catalog,byId,readings,KEY,TEST,testing,rounds,names:rounds,letter,bonus,optics,rewardFor,quote,price,steps,rank,account,fit,create}
+G.hangar={cycleList,powerNames,tiers,installTier,charges,mode,catalog,byId,readings,KEY,TEST,testing,rounds,names:rounds,letter,bonus,optics,rewardFor,quote,price,steps,rank,account,fit,create}
 })(window.Nightfall ||= {})

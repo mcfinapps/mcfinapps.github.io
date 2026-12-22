@@ -678,7 +678,7 @@ G.destruction=function(env){
    else for(const p of chunk.parts)if(p.tank)tanks.read(p.tank)
    return
   }
-  if(d.vesselRanges&&!chunk.parts){ensure(chunk);return}
+  if(!chunk.parts&&(d.vesselRanges||d.structures?.some(row=>row[3]))){ensure(chunk);return}
   if(chunk.parts){
    for(const p of chunk.parts){
     if(p.tank){tanks.read(p.tank);continue}
@@ -750,7 +750,7 @@ G.destruction=function(env){
   // and stage share one detail mesh and one shelter damage record.
   if(mesh.name==='Rauman kesäteatteri'&&!d.structures)
    d.structures=[['116076790',g.attributes.position.count,g.index?.count]]
-  if(!g.attributes?.position||!(d.structures||d.id||d.landmark||d.bridge||d.span||d.brokenDeck||d.boatEnds||
+  if(!g.attributes?.position||!(d.reservoirs||d.structures||d.id||d.landmark||d.bridge||d.span||d.brokenDeck||d.boatEnds||
       /^(Ground|Pontoons|Raumanjoki |Kanali |Syväraumanlahti|Harbour tanks|Industrial tanks)/.test(mesh.name)))return
   known.add(mesh)
   if(!g.boundingBox)g.computeBoundingBox()

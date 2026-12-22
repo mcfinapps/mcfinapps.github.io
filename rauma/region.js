@@ -875,7 +875,7 @@ function karjalankatuCorner(p,windows,wall,metal){
 }
 // Rauma · working port. Heights are relative to the apron. Ridges, door
 // panels and vents are part of the owning building's streamed mesh.
-function portHall(id,plan,paint,metal,windows){
+function portHall(id,plan,paint,metal,windows,shells){
  const [x,y,a,w,d]=plan.frame,F=frame(x,y,a),z=elevation(x,y)
  const Q=point=(u,v,h)=>F(u,v,z+h)
  const dark='344552',alum='c5ccd0',base='9da09c',flash='edf0ea'
@@ -1425,13 +1425,18 @@ function portHall(id,plan,paint,metal,windows){
     ring(u+1.62,-25,28.22,.91,4.46,.86,'b7c4c6',6)
    }
    wall(-25.85,85.08,-52.14,13.46,14.6,lime)
-   // Slim vessels in front of the western return.
+   // Isolate each cylinder without disturbing baked vertex order.
+   if(shells)shells.push([String(id),types.length])
    for(let j=0;j<3;j++){
     const v=-11.4-9.87*j
     ring(-90,v,-1,4.05,25.9,4.05,'c6cdcd',10)
     ring(-90,v,24.9,4.04,3.68,4.04,lime,10)
     ring(-90,v,28.58,4.03,5.73,4.03,'bfc6c5',10)
     ring(-90,v,34.31,1.2,1.72,1.2,silver,7)
+    if(shells){
+     const [X,Y]=Q(-90,v,0)
+     shells.push(['',types.length,null,{id:id*10+j,x:X,y:Y,z,r:4.05,h:36.03}])
+    }
    }
    for(let j=0;j<5;j++)ring(-79,-36+j*7.64,33.05,1.45,3.82,1.33,'a4b2b2',6)
   }
@@ -1649,10 +1654,10 @@ function portHall(id,plan,paint,metal,windows){
   for(let j=0;j<6;j++)wall(-37+j*12.6,-36.79+j*12.6,-R-.12,6,7.53,base)
  }
 }
-function lowBuilding([id,h,flat,p],windows,section){
+function lowBuilding([id,h,flat,p],windows,section,shells){
  if([345035277,374970857,1362815333].includes(id)||vesselIDs.has(id)||p.length<3||id===124066897)return // Kanavakatu open parking, 2024 imagery
  const [style,front,height,isFlat,plan,paint,metal,levels,cladding,apt]=section||districtPlans[id]||[0,0,h,flat]
- if(apt?.type==='terminal')return portHall(id,apt,paint,metal,windows)
+ if(apt?.type==='terminal')return portHall(id,apt,paint,metal,windows,shells)
  if(apt?.outline)p=apt.outline
  if(apt?.type==='roundabout')return karjalankatuCorner(p,windows,paint,metal)
  if(apt?.type==='timberCourt')return gabledCourt(p,windows,paint,metal)
@@ -5866,7 +5871,7 @@ function buildChunk(key,group,add){
    shells=[];panes=[]
    for(const b of houses){
     const from=types.length,w=windows.length
-    lowBuilding(b,windows)
+    lowBuilding(b,windows,null,shells)
     if(types.length>from)shells.push([String(b[0]),types.length])
     if(windows.length>w)panes.push([String(b[0]),windows.length*6])
    }
