@@ -550,6 +550,6 @@ function buildBridges(add,interactive=false){
     ring(A,b,h-.22,r,.31+r*.45,r*.69,j%2?'888279':'706c66',6)
    }
   }
-  add(finish(),{label:title||name||'Bridge '+id,bridge:id,looseProps:fittings,crossing:{center:q(L/2,0,0),angle:angle*rad,L,w,z:z(L/2),slope:(endGrade-start)/L,wood,rail},span:central||canal||nort||kaunis?{center:q(L/2,0,0),angle:angle*rad,L,w,z:z(L/2)}:null,bake:'span'+id})
+  add(finish(),{label:title||name||'Bridge '+id,bridge:id,looseProps:fittings,crossing:{center:q(L/2,0,0),angle:angle*rad,L,w,z:z(L/2),slope:(endGrade-start)/L,wood:wood||kaija,rail},span:central||canal||nort||kaunis?{center:q(L/2,0,0),angle:angle*rad,L,w,z:z(L/2)}:null,bake:'span'+id})
  }
 }

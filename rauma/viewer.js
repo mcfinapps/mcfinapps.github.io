@@ -2,7 +2,7 @@ async function start(){
 const gunshipRequested=new URLSearchParams(location.search).get('game')==='gunship'
 let game=null
 const individualTrees=gunshipRequested&&new URLSearchParams(location.search).get('trees')!=='0'
-const gameScripts=gunshipRequested?Promise.all([...(individualTrees?['gunship-stands','gunship-foliage','gunship-groves','gunship-timber']:[]),'gunship-airframe','gunship-roofs','gunship-skyline','gunship-rauma','gunship-hangar','gunship-workshop','gunship-quality','gunship-culling','gunship-orders','gunship-refuges','gunship-posts','gunship-handling','gunship-blocks','gunship-roads','gunship-roam','gunship-encounters','gunship-flight','gunship-weather','gunship-fracture','gunship-sections','gunship-craters','gunship-tanks','gunship-damage','gunship-plume','gunship-tracks','gunship-music','gunship-recordings','gunship-signals','gunship-fire','gunship-atlas','gunship-navigation','gunship-ice','gunship-spans','gunship-voices','gunship-calls','gunship-crew','gunship-fieldnet','gunship-breach','gunship-radio','gunship-woods','gunship-crowd','gunship-leaps','gunship-arrivals','gunship-lanes','gunship-rescue','gunship-support','gunship-ambush','gunship-merit','gunship-debrief','gunship-infected','gunship-vehicles','gunship-roadside','gunship-harbour','gunship-cranes','gunship-manifest','gunship-campaign','gunship-special','gunship-hunts','gunship-scenery','gunship-chart','gunship-map','gunship-board','gunship-watch','gunship-notes','gunship-journal','gunship-opening','gunship-hud','gunship'].map(script)):null
+const gameScripts=gunshipRequested?Promise.all([...(individualTrees?['gunship-stands','gunship-foliage','gunship-groves','gunship-timber']:[]),'gunship-assets','gunship-airframe','gunship-roofs','gunship-skyline','gunship-rauma','gunship-hangar','gunship-workshop','gunship-quality','gunship-culling','gunship-orders','gunship-refuges','gunship-posts','gunship-handling','gunship-blocks','gunship-roads','gunship-roam','gunship-encounters','gunship-flight','gunship-weather','gunship-fracture','gunship-sections','gunship-craters','gunship-tanks','gunship-damage','gunship-plume','gunship-tracks','gunship-music','gunship-recordings','gunship-signals','gunship-fire','gunship-atlas','gunship-navigation','gunship-ice','gunship-spans','gunship-voices','gunship-calls','gunship-crew','gunship-fieldnet','gunship-breach','gunship-radio','gunship-woods','gunship-crowd','gunship-leaps','gunship-arrivals','gunship-lanes','gunship-blackhawk','gunship-rescue','gunship-support','gunship-ambush','gunship-merit','gunship-debrief','gunship-infected','gunship-vehicles','gunship-roadside','gunship-harbour','gunship-cranes','gunship-manifest','gunship-campaign','gunship-special','gunship-hunts','gunship-scenery','gunship-chart','gunship-map','gunship-board','gunship-watch','gunship-notes','gunship-journal','gunship-opening','gunship-hud','gunship'].map(script)):null
 const sensorBand=gunshipRequested?{value:0}:null
 const iceMask=gunshipRequested?{value:null}:null,iceDomain=gunshipRequested?{value:new T.Vector3()}:null
 const rescueLight=gunshipRequested?{value:new T.Vector4(0,0,0,0)}:null
@@ -1084,6 +1084,7 @@ function spatialParts(g,step){
  for(const part of parts)part.setIndex(shared)
  return parts
 }
+let cargoMaterial
 function addObject(geometry,data){
  if(data.boatEnds){
   const ends=data.boatEnds,total=ends.length-1
@@ -1096,6 +1097,21 @@ function addObject(geometry,data){
   })
  }
  let material=harbourMaterial(mat,data)
+ if(data.freight?.length&&geometry.hasAttribute('uv')&&gunshipRequested){
+  if(!cargoMaterial){
+   cargoMaterial=mat.clone()
+   // The city shader already uses 16 samplers. Freight batches have no site pavement.
+   const skin=Nightfall.stagedMap('29-freight/operational')
+   cargoMaterial.onBeforeCompile=s=>{
+    mat.onBeforeCompile(s)
+    s.uniforms.site={value:skin}
+    s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>',`
+     if(openingUV.x>=0.) diffuseColor.rgb*=texture2D(site,openingUV).rgb;
+    `)
+   }
+  }
+  material=cargoMaterial
+ }
  let visibility
  if(data.id){
   winterPack.collect(geometry,data)

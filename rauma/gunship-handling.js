@@ -203,7 +203,9 @@ G.handling=function(game){
  function ground(p,kind,...args){
   if(!sound.enabled)return
   if(kind==='hit'&&args[0]===2)args[4]=true
-  pending.push({at:game.t+soundDelay(distance(p)),kind,args})
+  const range=distance(p)
+  if(kind==='detail')args.splice(2,0,range)
+  pending.push({at:game.t+soundDelay(range),kind,args})
  }
  // Each station reloads in parallel. The selected gun can be reloaded
  // early, but a change of weapon never refills a partially used belt.

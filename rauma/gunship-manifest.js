@@ -20,17 +20,17 @@ const opening=[
 // Date, local time, weather and dispatch are set per watch. A sortie can
 // replay without rolling into another season or changing the operation.
 const main=[
- {site:17,title:'Read it back',kind:'hold',day:19,time:'11:42',sky:'Clear',
+ {site:17,minAlive:11,title:'Read it back',kind:'hold',day:19,time:'11:42',sky:'Clear',
   lead:'sini',brief:'Nuclear blasts high above the outbreak knocked out computers and digital networks. Only paper records remain. Protect the library while Sini takes names by radio for Aava, the ship bound for Sanctuary in Åland.',
-  task:'Keep at least eight people alive through two waves. Walkers need a pair to get in.',
+  task:'Keep at least 11 people alive through two waves. Walkers need a pair to get in.',
   line:'Library calling. I’ve got sixteen here. Is anybody writing this down?',
   reply:'Library, Bravo Two. Sixteen. Go ahead with the names.',
   beat:'My dad drives the number six. If you see his bus, tell him to call me.',
   after:'Sini set up the evacuation office in the library. With the computers down, she has to write down every name the shelters call in. Before anyone can board Aava, Mira and the hospital staff must check them for infection.',
   exit:'Hospital, you’re next. Take your time. I’ve got plenty of paper.'},
- {site:23,title:'Four minutes of heat',kind:'lift',day:19,time:'13:10',sky:'Clear',need:2,
-  lead:'mira',brief:'Ward Four has lost its heating. Mira has checked the patients who are too sick to travel by road. Cover their helicopter pickup so they can reach the receiving station.',
-  task:'Cover the walk from the ward to the helicopter in wave 2. Fly two out and hold the ward through wave 3.',
+ {site:23,minAlive:11,title:'Four minutes of heat',kind:'lift',day:19,time:'13:10',sky:'Clear',need:2,
+  lead:'mira',brief:'Ward Four has lost its heating. Cover the helicopter pickup for patients too sick to travel by road. Mira found an ambulance call from the quay in the old dispatch log. The date fits the Patient Zero story, but the patient’s name is missing.',
+  task:'Fly at least two patients out in wave 2. Keep at least 11 people in the ward through wave 3.',
   line:'The beds won’t fit through the fire doors. We’re carrying them out in blankets.',
   reply:'Mira, we have your roof. Tell me when the last blanket is clear.',
   beat:'One just ran the length of the car park. Watch the ones that break away.',
@@ -365,10 +365,10 @@ function dialogue(d){
 const core=main.splice(0)
 const schedule=[
  {core:1,rank:1,date:"2025-06-18",time:"11:42",sky:"Clear"},
- {id:"F02",site:6,title:"The matinee",kind:"hold",lead:"mira",rank:1,date:"2025-10-01",time:"17:08",sky:"Clear",
+ {id:"F02",site:6,minAlive:7,title:"The matinee",kind:"hold",lead:"mira",rank:1,date:"2025-10-01",time:"17:08",sky:"Clear",
   brief:"October. Sanctuary requires a name and medical clearance for everyone boarding Aava. The hospital is full. Protect the theatre while Mira checks fourteen patients and writes their names on ticket stubs.",
-  task:"Keep the theatre open through two waves. Lead the walkers with the 40 mm. Use the 120 mm on groups well clear of the doors.",
-  after:"Mira wrote each patient’s name and medical clearance on a theatre ticket stub. Sini now knows who can board Aava and where to send the bus."},
+  task:"Keep at least 7 people alive through two waves. Lead the walkers with the 40 mm. Use the 120 mm on groups well clear of the doors.",
+  after:"Mira wrote each passenger’s medical clearance on a ticket stub. Several people at the theatre told her the same story. A man came ashore with a fever the night before Rauma’s first outbreak. Around the harbour, people call him Patient Zero."},
  {id:"F03",site:47,title:"Under the snow",kind:"search",lead:"base",rank:1,day:18,time:"19:28",sky:"Clear",
   brief:"February. Aava has three days to get through the ice. An ambulance bound for Ward Four is trapped in a service yard. Clear the two nests so the patients can reach Mira for their checks.",
   task:"Clear the walkers in each circle. Switch to night vision [V] and hold the sight on each faint pulse. Destroy both marked nests with the 40 or 120 mm.",
@@ -378,7 +378,7 @@ const schedule=[
  {id:"F06",site:11,title:"The cold aisle",kind:"hold",lead:"olli",rank:3,day:19,time:"11:21",sky:"Low cloud",
   brief:"Olli’s first load is aboard bus six. The people still waiting at the supermarket have barricaded the delivery entrance with trolleys. Hold the entrance until Olli can come back.",
   task:"Keep the loading doors clear. Cycle optics [V] to thermal to spot the infected in the trees.",
-  after:"Olli picked up survivors at the supermarket. They told him the kitchen at Karin campus still has heat. Mira wants to open a relief post there so people can eat and get treatment while they wait for Aava."},
+  after:"Olli picked up survivors at the supermarket. They told him the kitchen at Karin campus still has heat. Mira will set up a relief post there. You can now investigate the Patient Zero rumour through optional side missions. Open the map and select the cyan file marked “The Passenger”."},
  {core:4,rank:4,day:19,time:"12:46",sky:"Overcast"},
  {id:"F08",site:7,title:"Away colours",kind:"lift",lead:"sini",need:2,rank:4,day:19,time:"14:02",sky:"Clear",
   brief:"An ice hockey team has spent the night in the visitors’ dressing room. Three injured players need to fly. The coach refuses to go until he has counted every shirt.",
@@ -458,6 +458,7 @@ for(const [index,row] of schedule.entries()){
  d.day=Number(d.date.slice(-2))
  d.index=d.unlock=index
  d.number=pad(index+1)
+ d.coverRequired=index<9&&d.kind!=='search'&&d.kind!=='sweep' 
  d.phase=index<9?0:index<21?1:2
  d.introduces=d.rank>(main.at(-1)?.rank||0)
  main.push(d)
@@ -473,7 +474,7 @@ for(const d of side){
 // after the previous witness is safe. The evacuation never waits for it.
 const investigation=[
  {id:"I01",site:31,kind:"lifeline",title:"The night register",lead:"base",rank:3,need:1,
-  brief:"Send relief to the port office, then lift the injured watchman. He signed the last shore pass before the phones went quiet.",
+  brief:"The injured watchman says he signed a shore pass for the man people call Patient Zero. He kept a copy. Send relief to the port office, then get the watchman out by helicopter.",
   after:"The watchman saved a shore pass for a sick passenger from the Oriole. He remembers the man carrying a brown leather case. The ship’s first mate has the crew register at the maritime museum. He may be able to identify the passenger."},
  {id:"I02",site:21,kind:"foot",title:"The spare berth",lead:"eeva",rank:4,need:2,
   brief:"Cover the walk to the maritime museum. A ship’s mate and the crew book are inside.",
@@ -486,7 +487,7 @@ const investigation=[
   after:"The caretaker found Venn dead in the chapel. His leather case is missing, but Olli recognised the luggage ticket in his pocket. It was issued on bus six. A depot clerk collected the bags after its last trip."},
  {id:"I05",site:45,kind:"split",title:"Left on the bus",lead:"olli",rank:6,need:1,
   brief:"Cover separate road and air pickups. A depot clerk took Venn’s luggage off the last bus to Syvärauma.",
-  after:"The depot clerk found two boarding passes and a receipt in Venn’s case. He travelled through two airports in one day. The receipt shows he had documents copied at the shipyard. The originals are missing."},
+  after:"The depot clerk found two boarding passes and a receipt in Venn’s case. He flew from Copenhagen to Stockholm that day. The receipt shows he had documents copied at the shipyard. The originals are missing."},
  {id:"I06",site:53,kind:"airborne",title:"The carbon set",lead:"base",rank:7,need:2,
   brief:"Get a relief team to the shipyard print room. Someone copied the missing pages on the back of a shift roster.",
   after:"The print room team recovered copies of a laboratory report. Someone crossed out the lab’s address, but the trial number is still legible. Aava’s radio officer will compare it with the emergency alerts when the ship sails."}
@@ -496,5 +497,29 @@ for(const [i,d] of investigation.entries()){
  side.push(dialogue(d))
 }
 const decision=coreFlights[3]
-G.manifest={people,opening,main,side,catalog,variants,coreFlights,decision,investigation,acts:['The roll call','The signal','The crossing']}
+// The radio always confirms the discovery on Aava. Supporting evidence
+// comes only from calls this player completed, in chronological order.
+const clues={
+ S09:'Inside the chart drawer, the crew found the Oriole’s sailing log. Her last stop before Rauma was Stockholm. One passenger boarded there just before departure.',
+ S10:'The radio crew saved a distress call from a laboratory. A technician said the doors had opened during lockdown. The recording cuts off when the operator asks who opened them.',
+ S12:'A nurse at the camp kept an airport health bulletin. The first patients in Copenhagen and Stockholm had travelled on the same flight. Both airports reported cases before Rauma did.',
+ S16:'A dockworker remembers the sick passenger trying to warn him. He made the crew step back, left his papers on the ground and asked them to get copies to a doctor.'
+}
+for(const d of side)if(clues[d.id])d.after+=' '+clues[d.id]
+function caseSummary(log){
+ const lines=[
+  log.I06?'Aava’s radio officer matched the trial number you recovered to a weapons file.':'Aava’s radio officer matched a trial number in the papers the shore team recovered to a weapons file.',
+  'Dr Elias Venn was already infected when he escaped the laboratory that made the biological weapon.',
+  log.I05?'His boarding passes put him on the flight from Copenhagen to Stockholm.':'He travelled through two airports.',
+  log.S12?'The camp nurse’s bulletin dates the first known outbreaks to those airports, among his fellow passengers, before Rauma reported a case.':'His fellow passengers were the first known cases at both airports.',
+  log.S09?'The ship’s log completes the route. He boarded the Oriole in Stockholm and sailed to Rauma.':'He came ashore in Rauma from the Oriole.',
+  log.I04?'The caretaker found him dead in the chapel.':'He died in a chapel.',
+  'People here called him Patient Zero. We still don’t know who was infected first.'
+ ]
+ if(log.S16)lines.push('The dockworker’s account explains the copies. Venn wanted a doctor to see the evidence.')
+ if(log.S10)lines.push('The technician reported that the lab doors opened during lockdown. It doesn’t tell us whether someone let the infection out deliberately or by accident.')
+ else lines.push('We still don’t know whether the release was deliberate.')
+ return lines.join(' ')
+}
+G.manifest={caseSummary,clues,people,opening,main,side,catalog,variants,coreFlights,decision,investigation,acts:['The roll call','The signal','The crossing']}
 })(window.Nightfall ||= {})

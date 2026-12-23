@@ -15,8 +15,8 @@ const contacts=[
   'A row of small heat traces can merge into one bright shape. Each member can get through a door alone. The head of the column often slows at a corner while the back keeps coming. That is the moment for a single heavy round.'],
  ['Thick shoulder line','Slow, steady push','Use repeated 40 mm hits.',
   'One of the crews at the gate reported a big man down three times. It was the same brute getting back up. Its bulk absorbs a shove. Keep watching until it stops trying to stand.'],
- ['Tank across the back','Walks with the crowd','Set it off away from friendly positions.',
-  'The canister is easier to see than the person carrying it. When a volatile falls the second flash can take the rest of the group with it. Stop it before the column reaches the rescue party.'],
+ ['Flashing bomb','Listen for the beep','Stop it before it reaches a door.',
+  'Watch for a red flash and listen for the bomb. Kill the carrier in a crowd and the blast can take out the whole group. At a shelter door it destroys every brace and kills half the people inside, rounded up.'],
  ['Low, wide outline','Moves on all fours','Sweep beside parked cars with the 25 mm.',
   'A driver thought something was dragging under the van. There were two of them keeping pace beside it. Crawlers sit below the roofline of parked cars. Look for movement in the gaps and follow it into open ground.'],
  ['Helmet and rigid vest','Armoured advance','Use direct hits or a tight rotary burst.',
@@ -163,12 +163,13 @@ function catalog(game){
  if(book.data.log.F06){
   const n=book.findings,lead=book.lead,end=!!book.data.log.M12
   const trail=G.manifest.investigation.slice(0,n)
-  const text=end?'The freighter Oriole brought Dr Elias Venn ashore. He died in a chapel. He was already infected when he escaped a laboratory. Passengers who travelled with him became the first cases at two airports. Aboard Aava, the radio officer matched his trial number to a weapons file. The outbreak began with a biological weapon. The laboratory’s location is still unknown.':
+  const text=end?G.manifest.caseSummary(book.data.log):
    n?trail.at(-1).after:'A watchman says someone came ashore sick from a freighter. The night register could tell us who he was. The calls are voluntary. Aava will sail with or without the file.'
+  const tips=G.manifest.side.filter(d=>G.manifest.clues[d.id]&&book.data.log[d.id])
   row('story-passenger',0,'The Passenger',end?'Case file · Aava outbound':'Harbour investigation · '+n+' / 6',area(lead?.site??31,true),text,
    end?'“Please make another copy.” The only line Venn wrote on the cover.':
     lead?'Next lead · '+lead.title+' at '+sites[lead.site].location+'. Select the cyan file on the map.':'The papers are aboard. Eeva is waiting for a match.',
-   [['Leads followed',n+' / 6'],['File',end?'Confirmed':n===6?'With Eeva':'Open']],{clip:end?'FILEPROOF':n?trail.at(-1).id+'D':'FILESTART',links:trail.map(t=>'story-'+t.id)})
+   [['Leads followed',n+' / 6'],['File',end?'Confirmed':n===6?'With Eeva':'Open']],{clip:end?'FILEPROOF':n?trail.at(-1).id+'D':'FILESTART',links:[...trail,...tips].map(t=>'story-'+t.id)})
  }
  if(watch?.stage){
   const n=watch.heard.size,p=watch.lead()
@@ -214,14 +215,14 @@ function catalog(game){
   const [pace,hp,,name,cost]=G.infected.kinds[i]
   row('enemy-'+i,5,name,'Infected   /   '+pretty(i+1),['enemy',i],copy,hint,[
    ['Recognition',form],['Movement',move],['Base speed',pace.toFixed(2)+' m/s'],['Health',hp+' HP'],
-   ['At the door',i===0?'Two together':'One alone'],['Breach loss',!Number.isFinite(cost)?'Entire shelter':cost+(cost===1?' person':' people')]])
+   ['At the door',i===0?'Two together':'One alone'],['Breach loss',i===5?'Half, rounded up':!Number.isFinite(cost)?'Entire shelter':cost+(cost===1?' person':' people')]])
  }
  row('enemy-10',5,'Looter','Hostile   /   On foot',['enemy',10],
   'A looter can work the side of a column while the others hold its attention. One will run up to the nearest occupied vehicle and stop to take supplies. Watch for the yellow bag as the carrier runs away.',
   'Wait for space between the carrier and the friendly diamonds. Recover the bag before it disappears.',[
    ['Marker','Coral triangle'],['Type','Human'],['Health','15 HP'],['Theft','5.5 seconds'],['Carrier','Yellow pack'],['Recovery','12 seconds']])
  row('enemy-11',5,'Bandits','Hostile   /   Mounted',['enemy',11],
-  'Bandits guard stolen supplies and ambush convoys. On missions, a nearby impact sends them running for cover. Watch for muzzle flashes as they stop to fire. On patrol, the crew can still rob a convoy after you disable their pickup.',
+  'Bandits guard stolen supplies and ambush convoys. They drop flat after a nearby impact and crawl into buildings or under parked cars. They take less splash damage while prone. Cars offer no extra protection. On patrol, the crew can still rob a convoy after you disable their pickup.',
   'Watch the shoulder for dismounts. Let the truck clear friendly traffic before engaging.',[
    ['Marker','Coral triangle'],['Type','Human'],['Vehicles','1–2 pickups'],['Dismounts','2 bandits'],['Pickup','82 HP'],['Bandit','20 HP']])
  const gear=G.hangar.fit(game.hangar.bank.data)

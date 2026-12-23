@@ -664,7 +664,8 @@ function board(game,root,modal){
   const t=book.totals(),log=book.data.log
   return `<div class="mf-contract"><div class="mf-label">Aava &nbsp; / &nbsp; Outbound</div>
     <strong>${t.saved} accounted for, including ${t.evac} evacuated ahead of the ship. ${t.lost? t.lost+' names on the missing list.':'Every group came through without a loss.'}</strong>
-    <p>Venn’s papers confirm a biological weapon. He was infected before he left the lab and carried it through two airports. The address of the lab is still missing.</p>
+    <div class="mf-label">Patient Zero · What we know</div>
+    <p>${G.manifest.caseSummary(log)}</p>
     <p>${powerSummary()} ${log.S10?'The second radio carries Sini’s voice all the way to shore.':t.optional?t.optional+' extra calls made it into Sini’s book.':''}</p></div>`
  }
  function flightNote({loss,d,row,why}){
@@ -678,9 +679,10 @@ function board(game,root,modal){
    if(kind==='convoy')return progress+'Follow the van with the passengers all the way out. The lead vehicle is its escort.'
    return progress+'Watch the approach to the door. Anyone left outside when the post falls cannot get in.'
   }
-  if(why==='Too few library survivors'){
-   const count=!row.left?'No one made it through.':row.left===1?'One person survived.':row.left+' people survived.'
-   return count+' Keep at least eight alive through both waves. Watch for walkers arriving together at the same door.'
+  if(why==='No covering fire')return 'The defenders held out alone. Hit at least one infected with a gunship round to complete the mission.'
+  if(why==='Too few shelter survivors'){
+   const count=row.left+' left in shelter.'
+   return count+' Keep at least '+d.minAlive+' inside. Watch for walkers arriving together at the same door.'
   }
   if(d.kind==='nest')return row.nests===3?'All three galleries were silent. The last wave still reached the tower. Watch the road behind it.':row.nests+' of 3 openings sealed. Each open gallery keeps sending infected. The tower still needs cover after the third one closes.'
   if(d.kind==='ship')return 'Both the ship and the quay must hold. Check the boarding ramp, then scan the ice with thermal.'
@@ -707,7 +709,7 @@ function board(game,root,modal){
      cmd('room','Passenger list','mf-bare'):
     primary('retry','Retry flight','air')+cmd('cover','Retry with reserves','mf-alt')+cmd('world','Open World','mf-bare')
   const watch=game.watch,lead=watch?.lead()
-  const check=won&&!history&&!end&&book.lead&&(d.id==='F06'||d.leadNo)?`<div class="mf-watch" role="note"><strong>${svg('book',15)} The Passenger · Optional lead ${book.lead.number} / 06</strong>${book.lead.title} · ${name(book.lead)}. Look for the cyan file on the map.</div>`:won&&!history&&watch&&end?`<div class="mf-watch" role="note">
+  const check=won&&!history&&!end&&book.lead&&d.leadNo?`<div class="mf-watch" role="note"><strong>${svg('book',15)} The Passenger · Optional lead ${book.lead.number} / 06</strong>${book.lead.title} · ${name(book.lead)}. Look for the cyan file on the map.</div>`:won&&!history&&watch&&end?`<div class="mf-watch" role="note">
     <strong>${svg('signal',15)} Shore watch  ·  The second list</strong>
     Sini kept a second list for those who stayed. Keep their stations on the air.
     ${lead?'<span>Optional · '+lead.site.location.split(' · ')[0]+'<span class="mf-extra"> &nbsp; / &nbsp; '+lead.hint+'</span></span>':''}

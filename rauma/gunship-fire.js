@@ -318,7 +318,7 @@ G.audio=function(){
  const caliber=[25,40,120]
  let exterior=true,burning=false,previousPop=-10,burstUntil=0,streak=0
  let pulseKey='',chargeAudio
- const nextCue=new Map()
+ const impactGain=10**(-6/20),distantGain=10**(-3/20),nextCue=new Map()
  function cue(key,gain,pan=0,cooldown=0){
   if(!ac||muted||paused||ac.currentTime<(nextCue.get(key)||0))return
   const played=sample(key,gain,pan)
@@ -450,15 +450,32 @@ G.audio=function(){
    return recordings?.voice(...args)
   },
   squelch(open){if(levels.dialogue)cue(open?'radio_open':'radio_close',open?.32:.21,.08)},
-  fracture(kind,pan){
-   const gain={building_collapse:.59,building_partial:1.13,bridge_wood:.59,bridge_heavy:1.1,
+  detail(key,pan,range,bridge=false){
+   if(!ac||muted||paused||!levels.effects)return
+   const walk=key==='step'||key==='snow',fall=key==='stone'||key==='snap',glass=key==='glass'
+   const id=walk?'footstep':key
+   if(ac.currentTime<(nextCue.get(id)||0))return
+   const volume=walk?.21:fall?.59:glass?.39:key==='water'?.72:.43
+   if(recordings?.detail(key,volume*(glass||bridge?distantGain:walk||fall?1:impactGain),pan,range,walk?0:fall?.27:glass?.04:.028))
+    nextCue.set(id,ac.currentTime+(walk?.19:fall?.55:glass?3:.115))
+  },
+  fracture(kind,pan,bridge=false,volume=0){
+   const gain={building_collapse:.59,building_partial:1.13,bridge_wood:.87,bridge_heavy:1.1,
      ice_break_40:1.14,ice_break_120:1.01,ice_fall_in:.48,debris_masonry:.96,debris_metal:.66}
-   cue(kind,gain[kind],pan,kind==='ice_fall_in'?.19:.27)
+   // About 6 dB per decade of cubic metres. Keep headroom for the largest halls.
+   const sizeGain=volume>0?clamp((volume/8000)**.3,.2,1):1
+   cue(kind,gain[kind]*sizeGain*(bridge?distantGain:1),pan,kind==='ice_fall_in'?.19:.27)
   },
   // Dry handgun reports picked up by the same handset. The outdoor
   // pistol sound below still travels the full distance to the aircraft.
-  breachShot(){
-   if(!muted&&!paused&&levels.dialogue&&levels.effects)return recordings?.handset()
+  breachRoom(){
+   if(!muted&&!paused&&levels.dialogue&&levels.effects)return recordings?.struggle()
+  },
+  breachShot(accent=false){
+   if(muted||paused||!levels.dialogue||!levels.effects)return
+   const shot=recordings?.handset(accent)
+   if(!shot&&ac)impulse(2350,620,accent?.25:.13,.13,0,0,'bandpass',.78,false)
+   return shot
   },
   radioHit(i,water,pan){
    if(!ac||muted||paused||!levels.effects)return
@@ -631,6 +648,7 @@ G.audio=function(){
     impulse(1140,930,.159,.124,pan*.45,at,'',1,false)
    }
   },
+  bombBeep(pan,level){impulse(1280,1250,.12*level,.105,pan,0,'',.75,false)},
   warning(){if(sample('warning',.71))return;impulse(875,437,.18,.38,0,0,'',1,false)},
   transition(){impulse(288,2100,.26,.81,0,.02,'bandpass',.7)}
  }
@@ -1012,6 +1030,72 @@ G.effects=function(env){
  const material=new T.ShaderMaterial({vertexShader:vertex,fragmentShader:fragment,uniforms,transparent:true,
   blending:T.CustomBlending,blendSrc:T.OneFactor,blendDst:T.OneMinusSrcAlphaFactor,depthTest:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true})
  const {attrs,geo,batch}=particles(max,23)
+ // One instanced draw below drifting smoke. Horizontal slices share a
+ // moving density field so their silhouettes stay attached during orbit.
+ const fireLimit=max<2000?182:282,layers=max<2000?4:6
+ const beds=particles(fireLimit*layers,21)
+ beds.batch.name='120 mm residual fires'
+ beds.batch.material=new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,
+  blending:T.CustomBlending,blendSrc:T.OneFactor,blendDst:T.OneMinusSrcAlphaFactor,
+  vertexShader:`
+   attribute vec3 origin,velocity;
+   attribute vec4 timing;
+   varying vec2 uvFire;
+   varying vec4 state;
+   void main(){
+    float z=timing.x;
+    vec2 axis=velocity.xy;
+    vec2 extent=vec2(velocity.z+timing.y,velocity.z);
+    vec2 q=position.xy*(z<0.?extent*3.45:extent*1.25);
+    uvFire=q/extent;
+    state=vec4(z,timing.zw,velocity.z);
+    vec3 p=origin;
+    p.xy+=mat2(axis,vec2(-axis.y,axis.x))*q;
+    if(z>0.)p+=vec3(.39,.21,1.5)*velocity.z*z;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+   }`,
+  fragmentShader:`
+   uniform sampler2D noiseMap;
+   uniform float time;
+   varying vec2 uvFire;
+   varying vec4 state;
+   void main(){
+    float z=state.x,heat=state.y,phase=state.z;
+    vec2 q=uvFire;
+    float r=length(q);
+    float pulse=.91+.06*sin(phase+time*6.7)+.03*sin(time*13.-phase);
+    if(z<0.){
+     // Soft additive spill preserves the texture of the street or snow.
+     float mottling=texture2D(noiseMap,q*.23+phase).r;
+     float spill=exp(-.55*r*r)*(1.-smoothstep(2.15,3.35,r+.42*(mottling-.5)));
+     gl_FragColor=vec4(vec3(.43,.119,.014)*spill*heat*pulse*(.65+.69*mottling),0.);
+     return;
+    }
+    vec2 flow=vec2(.13,.21)*(time-z*.8);
+    vec2 base=q*vec2(.35,.31)+phase;
+    float broad=texture2D(noiseMap,base*.69-flow*.47).r;
+    float curl=texture2D(noiseMap,base*1.3-flow+vec2(.23*broad,-.14*broad)).r;
+    float lace=texture2D(noiseMap,base*2.9-flow*1.27+curl*.15).r;
+    float fuel=broad*.47+curl*.35+lace*.18;
+    float edge=.69-.65*z-.91*r+(fuel-.5)*1.17;
+    float a=smoothstep(-.15,.22,edge)*heat*(1.-smoothstep(.88,1.22,r))*.63;
+    float hot=smoothstep(.02,.64,edge+.35*(lace-.4));
+    vec3 col=mix(vec3(.74,.082,.003),vec3(1.53,.56,.05),hot);
+    col=mix(col,vec3(1.85,1.27,.45),smoothstep(.64,.99,hot));
+    gl_FragColor=vec4(col*pulse*a,a);
+   }`})
+ function firebed(p,r,angle,span,heat){
+  const n=beds.geo.instanceCount
+  if(n>=layers*fireLimit)return false; if(heat<=0)return true
+  const [pos,axis,params]=beds.attrs,dx=Math.cos(angle),dy=Math.sin(angle)
+  const phase=(p.x*.37+p.y*.19)%17
+  for(let j=0;j<layers;j++){
+   pos.setXYZ(n+j,p.x,p.y,p.z)
+   axis.setXYZ(n+j,dx,dy,r)
+   params.setXYZW(n+j,j?(j-1)/(layers-1):-1,span,heat,phase)
+  }
+  beds.geo.instanceCount+=layers;beds.batch.visible=true
+ }
  // Keep long-lived soot out of the flash/spark ring. A burst of rotary
  // fire must not wipe a column out of the sky. Only allocate on rupture.
  const sootCount=max<2000?112:max<4096?160:224
@@ -1030,6 +1114,9 @@ G.effects=function(env){
  // needs two ranges, regardless of the number of bursts in this frame.
  let writes=0,debris=0
  function commit(){
+  if(beds.batch.visible)for(const a of beds.attrs.slice(0,3)){
+   a.clearUpdateRanges();a.addUpdateRange(0,beds.geo.instanceCount*a.itemSize);a.needsUpdate=true
+  }
   if(!writes)return
   const n=Math.min(writes,max),start=(cursor-n+max)%max,first=Math.min(max-start,n)
   for(const a of attrs){
@@ -1172,7 +1259,7 @@ G.effects=function(env){
  // Re-emit short-lived patches into the existing particle ring. This keeps
  // the ground fire alive even if a long burst wraps the ring on a phone.
  const patches=[]
- function incendiary(p,r,seconds,height,wet,surface){
+ function incendiary(p,r,seconds,height,wet,surface,heavy=false){
   const large=r>=12,n=large?(max<2000?19:31):(max<2000?8:11),turn=rand()*TAU
   // Keep the whole playable fire field represented even on a full 40 mm
   // magazine. Compact rounds share a smaller set of fire emitters.
@@ -1189,7 +1276,7 @@ G.effects=function(env){
    const at=t+(large?.54:.26)*(1-Math.sqrt(1-span))+.07*rand()
    const pos=new V(x,y,height(x,y)+.34)
    const size=r*(large?.26+.07*rand():.417+.088*rand())*(max<2000?1.16:1)
-   patches.push({p:pos,size,age:at,next:at,end:t+seconds,glow:at,phase:rand()*8,
+   patches.push({heavy,p:pos,size,age:at,next:at,end:t+seconds,glow:at,phase:rand()*8,
     water,surface,base:pos.z,probe:at})
   }
  }
@@ -1221,6 +1308,7 @@ G.effects=function(env){
   for(let i=patches.length-1;i>=0;i--){
    const f=patches[i]
    if(t>f.end){patches.splice(i,1);continue}
+   if(f.heavy&&t>=f.age&&(!f.surface||f.roof!==undefined))firebed(f.p,Math.min(4,.51*f.size),f.phase,0,Math.min(1,(t-f.age)*4,f.end-t)*.73)
    if(t<f.next||!placeFire(f))continue
    f.next=t+.141+rand()*.083
    const r=f.size,age=t-f.age
@@ -1234,8 +1322,8 @@ G.effects=function(env){
    lip.x+=.55*r*(rand()-.5);lip.y+=.55*r*(rand()-.5)
    const strength=.33+heat*.79
    const h=(.79+rand()*.68)*strength*Math.min(3.2,.35*r)
-   emit(25,lip,.86,.49,2.1+rand()*2.2,h,.44+rand()*.55,1.3,1.42*heat)
-   if(rand()<.54)emit(1,lip,.46,.39,1.55,h*.68,.48,1.35,.76*heat)
+   if(!f.heavy)emit(25,lip,.86,.49,2.1+rand()*2.2,h,.44+rand()*.55,1.3,1.42*heat)
+   if(!f.heavy&&rand()<.54)emit(1,lip,.46,.39,1.55,h*.68,.48,1.35,.76*heat)
    if(rand()<.53){
     lip.z+=.81
     emit(0,lip,3.8,1.32,2.71+rand()*3.24,2.6+rand()*2.66,1.92+rand()*.68,.28,.52*heat)
@@ -1244,15 +1332,15 @@ G.effects=function(env){
    if(rand()<.10)flash(lip,.14*heat)
   }
  }
- function ignite(p,r,life,id,smoulder=false,surface=null){
+ function ignite(p,r,life,id,smoulder=false,surface=null,heavy=false){
   const prior=fires.find(f=>f.structure===id)
   if(prior){
-   prior.smoulder||=smoulder;prior.p.lerp(p,.72);prior.end=Math.max(prior.end,t+life);prior.size=Math.max(r,prior.size)
+   prior.heavy||=heavy;prior.smoulder||=smoulder;prior.p.lerp(p,.72);prior.end=Math.max(prior.end,t+life);prior.size=Math.max(r,prior.size)
    if(surface)Object.assign(prior,{surface,probe:t,base:p.z,roof:undefined,fall:null})
    return
   }
   if(fires.length>=24)fires.shift()
-  fires.push({p:p.clone(),end:t+life,size:r,next:t,structure:id,smoulder,surface,probe:t,base:p.z})
+  fires.push({p:p.clone(),end:t+life,size:r,next:t,structure:id,heavy,smoulder,surface,probe:t,base:p.z})
  }
  function fuel(p,u,chain){
   const r=u.radius,k=u.k,head=p.clone(),pos=p.clone()
@@ -1425,7 +1513,78 @@ G.effects=function(env){
   emit(6,p,0,0,0,17*s,.76,0,2)
   for(let i=0;i<17;i++)emit(11,p,rand()*25-12,rand()*25-12,rand()*25,.25,.58,27,1.6)
  }
+ // One reusable draw for airborne structure fragments. No saved objects,
+ // collision targets or pathfinding obstacles are created by this effect.
+ const fragments=[],limit=max<2000?72:160
+ const pose=new T.Object3D(),tint=new T.Color()
+ const palettes={wood:[0x945933,0xd9ad71,0x68432e],brick:[0x994c37,0x75392c,0xc38963],
+  sheet:[0x75818b,0x46525b,0xb2afb0],concrete:[0x777570,0x494848,0xbab5a8]}
+ let shards=null
+ function scatter(game,p,fabric,i,broken,angle=0){
+  if(!shards){
+   const shape=new T.BoxGeometry(),pos=shape.attributes.position
+   // Shear the ends and narrow one corner of the broken piece.
+   for(let j=0;j<pos.count;j++){
+    const x=pos.getX(j),y=pos.getY(j),z=pos.getZ(j)
+    pos.setXYZ(j,x+.13*y+.09*z,y*(1-.37*x),z*(1-.51*x+.25*y))
+   }
+   shape.computeVertexNormals()
+   shards=new T.InstancedMesh(shape,new T.MeshLambertMaterial(),limit)
+   shards.name='Flying structural debris';shards.frustumCulled=false
+   shards.instanceMatrix.setUsage(T.DynamicDrawUsage)
+   shards.count=0;shards.visible=false;scene.add(shards)
+  }
+  const wood=fabric==='wood',sheet=fabric==='sheet',palette=palettes[fabric]||palettes.concrete
+  const n=broken?(wood?38:29):[1,10,19][i]
+  if(fragments.length+n>limit)fragments.splice(0,fragments.length+n-limit)
+  for(let j=0;j<n;j++){
+   const a=j*2.4+rand()*.65,r=(broken?1.7:.48)*rand(),dx=Math.cos(a),dy=Math.sin(a)
+   const big=broken&&j%4===0
+   const size=(broken?1:i===2?.84:i===1?.59:.21)*(big?1.35:.46+rand()*.54)
+   const speed=(broken?1:i===2?.91:i===1?.76:.36)*(wood||sheet?1.22:1)*(big?.78:1)
+   const lateral=(3+rand()*9)*speed,spin=(rand()-.5)*17
+   const dim=wood?[1.6+rand()*1.25,.21+rand()*.24,.15]:sheet?[1.35,.76,.08]:[.6+rand()*.44,.4+rand()*.39,.28+rand()*.35]
+   fragments.push({game,p:new V(p.x+r*dx,p.y+r*dy,p.z+.22),v:new V(dx*lateral,dy*lateral,(8+rand()*10)*speed),
+    scale:new V(...dim).multiplyScalar(size),color:palette[j%3],angle:angle+(wood?Math.PI/2:a),spin,
+    age:0,bounced:false})
+  }
+ }
+ function advanceFragments(dt){
+  if(!fragments.length)return
+  let count=0
+  for(const f of fragments){
+   const {game,p,v,scale,spin}=f
+   f.age+=dt
+   p.addScaledVector(v,dt);p.z-=9*dt*dt;v.z-=18*dt
+   if(f.age>3.5)continue
+   if(v.z<0){
+    const wet=game.world.wet(p.x,p.y)
+    const z=wet?game.ice.surface(p.x,p.y):game.world.floor(p.x,p.y)
+    if(p.z<=z){
+     p.z=z+.04
+     if(wet&&(!game.ice.active||game.ice.open(p.x,p.y))){
+      if(scale.x>.55){
+       emit(6,p,0,0,.03,1.15,.59,0,.72)
+       emit(4,p,0,0,4,.54,.42,19,.83)
+      }
+      continue
+     }
+     if(f.bounced)continue
+     f.bounced=true;v.multiplyScalar(.39);v.z*=-.67;f.spin*=.48
+    }
+   }
+   pose.position.copy(p);pose.scale.copy(scale)
+   pose.rotation.set(f.age*spin,f.age*(spin*.43+3),f.angle+f.age*spin*.61)
+   pose.updateMatrix()
+   shards.setMatrixAt(count,pose.matrix);shards.setColorAt(count,tint.setHex(f.color))
+   fragments[count++]=f
+  }
+  fragments.length=shards.count=count;shards.visible=count>0
+  if(count){shards.instanceMatrix.needsUpdate=true;shards.instanceColor.needsUpdate=true}
+ }
  function tick(dt){
+  beds.geo.instanceCount=0;beds.batch.visible=false
+  advanceFragments(dt)
   t+=dt;uniforms.time.value=t;plume.update(dt)
   if(dazzle.age<.64)dazzle.age+=dt
   for(let j=waves.length-1;j>=0;j--){
@@ -1439,6 +1598,7 @@ G.effects=function(env){
   for(let j=fires.length-1;j>=0;j--){
    const f=fires[j]
    if(t>f.end){fires.splice(j,1);continue}
+   if(f.heavy&&(!f.surface||f.roof!==undefined))firebed(f.p,Math.min(3.2,.7+f.size*.55),.45,0,Math.min(1,(f.end-t)*.35))
    if(t<f.next||!placeFire(f))continue
    f.next=t+.08+rand()*.05
    const c=Math.min(1,(f.end-t)*.4),r=c*f.size
@@ -1451,7 +1611,7 @@ G.effects=function(env){
     p.z-=.36
     emit(0,p,1.56,1.12,2+rand()*1.75,1.1+rand()*1.42,2.6+rand(),0,.47*c)
     if(heat>.08){
-     emit(25,p,.44,.33,1.33+rand()*1.43,size,.48+rand()*.43,.5,1.28*heat)
+     if(!f.heavy)emit(25,p,.44,.33,1.33+rand()*1.43,size,.48+rand()*.43,.5,1.28*heat)
      if(rand()<.43)emit(2,p,1.25,1.33,4+rand()*2,.065,.69,4,.93*heat)
      if(rand()<.28)flash(p,.118*heat)
     }
@@ -1468,10 +1628,13 @@ G.effects=function(env){
  }
  function clear(){
   dazzle.age=Infinity
+  fragments.length=0
+  if(shards){shards.count=0;shards.visible=false}
+  beds.geo.instanceCount=0;beds.batch.visible=false
   clearSmoke();plume.clear();waves.length=fires.length=patches.length=0;geo.instanceCount=0;cursor=0;writes=0;lastFX=0
   for(const f of impactLights.value)f.w=0
   batch.visible=false
  }
- return {emit,commit,pulse,burst,fuel,dazzle,overload,trail,shell,collapse,dust,incendiary,get burning(){return fires.length>0||patches.length>0},snow(n){uniforms.snowCover.value=clamp(n/95,0,1)},tick,clear,flash,settle,guard,pressure,gather,ignite,waves}
+ return {firebed,scatter,emit,commit,pulse,burst,fuel,dazzle,overload,trail,shell,collapse,dust,incendiary,get burning(){return fires.length>0||patches.length>0},snow(n){uniforms.snowCover.value=clamp(n/95,0,1)},tick,clear,flash,settle,guard,pressure,gather,ignite,waves}
 }
 })(window.Nightfall ||= {})

@@ -273,7 +273,7 @@ G.opening=function(game){
   const frames=pictures.map(([,name])=>{
    const img=new Image()
    img.alt='';img.className='film-scene'
-   img.src='nightfall-'+name+'.jpg'
+   img.src='nightfall-'+name+'.jpg'+(name==='survivors'?'?v=31393a40f6dcf228':'')
    img.onerror=()=>{img.hidden=true}
    images.append(img)
    return img

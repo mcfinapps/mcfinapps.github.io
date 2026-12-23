@@ -722,6 +722,7 @@ function create(game,nav,{mobs,crowd,radio,spawn,floor,ice,passBy}){
    }else if(m.fall){
     m.column=null;m.emerging=null;m.roam.next=0
     crowd.step(m,dt,nav)
+    if(m.gone)continue
    }else if(m.emerging){
     const {start,end,span}=m.emerging
     const u=min(1,m.age/span)

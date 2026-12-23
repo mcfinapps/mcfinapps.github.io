@@ -139,6 +139,7 @@ const trolleyStands=[[184.6,439.6,4.6],[228.2,442.8,5.3],[265.6,445.7,5.1],[366.
 function parkingFleet(scene,material,interactive=false){
  const paints=[0xe9e8e2,0x29303a,0x86909b,0x374963,0x993c36,0xc0c4c5,0x202428,0x526962,0xddd8cd,0x637b91,0x353639,0xafbcc3]
  function body(type){
+  if(globalThis.Nightfall?.stagedCar)return Nightfall.stagedCar(type)
   const pos=[],rgb=[],kinds=[],ao=[]
   const van=type===3
   const L=[1.97,2.32,2.21,2.59][type],W=[.87,.9,.95,.99][type],H=[1.46,1.49,1.72,2.17][type]
@@ -272,7 +273,17 @@ function districtDetails(push,addBeam,parking,interactive=false){
  }
  // Boat moorings and special effect batches also finish the shared
  // vertex arrays. Bind every range to the batch that created it.
+ const cargo=interactive&&globalThis.Nightfall?.stagedShape?.('29-freight/operational')
  const add=(g,data)=>{
+  if(cargo&&data.freight?.length){
+   const uv=new T.BufferAttribute(new Float32Array(g.attributes.position.count*2).fill(-1),2)
+   const src=cargo.attributes.uv
+   for(const [first,last] of data.freight)for(let j=first;j<last;j++){
+    const k=cargo.index.array[j-first]
+    uv.setXY(j,src.getX(k),src.getY(k))
+   }
+   g.setAttribute('uv',uv)
+  }
   if(looseProps){data.looseProps=looseProps;looseProps=undefined}
   return push(g,data)
  }
@@ -1569,10 +1580,16 @@ function districtDetails(push,addBeam,parking,interactive=false){
      const [X,Y,origin]=point(u,v,0),ground=elevation(X,Y)
      for(let k=0;k<levels;k++){
       const lo=ground-origin+2.57*k,first=types.length
+      if(cargo){
+       const pos=cargo.attributes.position,idx=cargo.index.array
+       const vertex=k=>point(u+pos.getX(k),v+pos.getY(k),lo+pos.getZ(k)*2.54/cargo.boundingBox.max.z)
+       for(let r=0;r<idx.length;r+=3)face(skins[(seed>>>(k*5))%8],vertex(idx[r]),vertex(idx[r+1]),vertex(idx[r+2]))
+      }else{
       solid(u,v,lo,12.12,2.44,2.54,skins[(seed>>>(k*5))%8])
       // A closed underside and a narrow door seam remain in the batch.
       face('464a4d',point(u-6.06,v-1.22,lo),point(u-6.06,v+1.22,lo),point(u+6.06,v+1.22,lo),point(u+6.06,v-1.22,lo))
       if(i===n-1)face('454645',point(u+6.08,v-.045,lo),point(u+6.08,v+.045,lo),point(u+6.08,v+.045,lo+2.49),point(u+6.08,v-.045,lo+2.49))
+      }
       freight.push([first,types.length,X,Y,ground+2.57*k+1.27,a,k])
      }
      continue

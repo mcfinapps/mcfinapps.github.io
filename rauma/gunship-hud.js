@@ -1,7 +1,7 @@
 // The glass stays sharp when the scene pass is dynamically scaled.
 ;(function(G){
 'use strict'
-G.build=105
+G.build=120
 const icons={
  chart:'M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3z M9 2v17M15 5v17',
  settings:'M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10M11 5a2 2 0 11-4 0 2 2 0 114 0m6 7a2 2 0 11-4 0 2 2 0 114 0m-6 7a2 2 0 11-4 0 2 2 0 114 0',
@@ -667,7 +667,7 @@ G.interface=function(game){
   if(!el)return
   const doc=document,root=doc.documentElement
   const enabled=!!(doc.fullscreenElement||doc.webkitFullscreenElement)
-  el.disabled=!enabled&&(!(root.requestFullscreen||root.webkitRequestFullscreen)||(doc.fullscreenEnabled??doc.webkitFullscreenEnabled)===false)
+  el.disabled=!enabled&&!matchMedia("(pointer:coarse)").matches&&(!(root.requestFullscreen||root.webkitRequestFullscreen)||(doc.fullscreenEnabled??doc.webkitFullscreenEnabled)===false)
   el.setAttribute('aria-pressed',String(enabled))
   if(el.disabled)el.title='This browser cannot enter full screen'
  }
@@ -1207,6 +1207,14 @@ const tactical=`
  #nf-flight #nf-compass{font-size:11px}
  #nf-flight #nf-radio{left:53%;max-width:30vw}
 }
+#nf #nf-flight #nf-radarFire{display:none}
+@media(pointer:coarse){
+ #nf-flight #nf-panlabel{left:auto;right:0;transform:none}
+ #nf #nf-flight #nf-radarFire{display:flex;position:absolute;inset:0;align-items:flex-end;justify-content:center;box-sizing:border-box;width:100%;height:100%;min-width:0;min-height:0;padding:0 0 5%;border:2px solid #ffd08cbb;border-radius:50%;background:transparent;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+ #nf-radarFire span{pointer-events:none;color:#ffda99;background:#071116eb;font:800 10px/1.4 var(--mono);letter-spacing:.08em;padding:0 5px;border-radius:4px}
+ #nf #nf-flight #nf-radarFire[aria-pressed=true]{border-color:#ff9969;box-shadow:inset 0 0 14px #ff7036aa}
+ #nf-radarFire[aria-pressed=true] span{background:#ff9969;color:#11191d}
+}
 /* Keep the corners readable when a contact passes under touch controls.
    A finger cannot hover to bring back a nearly invisible button. */
 @media(orientation:landscape) and (pointer:coarse){
@@ -1279,7 +1287,7 @@ G.hud=function(game,el){
   </div>
   <div id="nf-orbit-help"><b id="nf-compass"></b><span id="nf-guidance"></span></div>
   <div id="nf-radio" class="nf-radio" hidden><div id="nf-loader" hidden></div><div id="nf-speaker"></div><div id="nf-tx" role="status" aria-live="polite"></div></div>
-  <div class="nf-br"><div id="nf-pan">${[...'wasd'].map(k=>'<kbd data-pan="'+k+'">'+k.toUpperCase()+'</kbd>').join('')}<span id="nf-panlabel">Pan</span><canvas id="nf-radar" width="320" height="320" aria-label="Local radar. The bright outline is your current view. Pan with WASD, move the mouse to an edge, right drag or use two fingers."></canvas></div><div class="nf-row nf-zoom">
+  <div class="nf-br"><div id="nf-pan">${[...'wasd'].map(k=>'<kbd data-pan="'+k+'">'+k.toUpperCase()+'</kbd>').join('')}<span id="nf-panlabel">Pan</span><canvas id="nf-radar" width="320" height="320" aria-label="Local radar. The bright outline is your current view. Pan with WASD, move the mouse to an edge, right drag or use two fingers."></canvas><button type="button" id="nf-radarFire" aria-label="Hold to fire selected gun" aria-pressed="false"><span>FIRE</span></button></div><div class="nf-row nf-zoom">
    <button id="nf-zoomout" class="nf-icon" data-act="zoom-out" aria-label="Zoom out">−</button><span id="nf-ratio"></span><button id="nf-zoomin" class="nf-icon" data-act="zoom-in" aria-label="Zoom in">+</button>
   </div></div>`
  const ui=Object.fromEntries([...el.querySelectorAll('[id]')].map(e=>[e.id.slice(3),e]))
@@ -1744,7 +1752,7 @@ G.hud=function(game,el){
    text(ui.phase,field.phase())
    ui.civilians.classList.remove('alert')
   }else{
-   text(ui.civilians,(field?.convoy?'Convoy  ':site.story?.kind==='ship'?'Crew  ':'In shelter  ')+num(s.people)+' / '+num(s.start))
+   text(ui.civilians,(field?.convoy?'Convoy  ':site.story?.kind==='ship'?'Crew  ':'In shelter  ')+num(s.people)+' / '+num(s.start)+(site.story?.minAlive?' · MIN '+site.story.minAlive:''))
    text(ui.phase,s.stages?swarm.phase()+'  '+num(s.wave)+' / '+num(s.stages.length):'Approach lost')
    ui.civilians.classList.toggle('alert',s.people<.25*s.start||game.hitFlash>.2)
 
@@ -1826,7 +1834,16 @@ G.hud=function(game,el){
   priority=watch?G.chart.priority(game,xy,W,H,trackOrigin):null
   bins.clear()
   if(!practice&&field)G.chart.sight(game,field,ctx,xy,edge,label,W,H,compact)
-  if(G.canTrack(game))for(const m of swarm.mobs)contact(m)
+  const tracking=G.canTrack(game)
+  for(const m of swarm.mobs){
+   if(tracking)contact(m)
+   if(m.type!==5||!G.visibleContact(m)||!G.bombPulse(m))continue
+   const [x,y]=xy(m.p)
+   if(x<0||y<0||x>W||y>H)continue
+   ctx.save();ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2)
+   ctx.strokeStyle='#300910';ctx.lineWidth=2;ctx.stroke()
+   ctx.fillStyle='#ff3930';ctx.fill();ctx.restore()
+  }
   if(swarm.encounters?.active)traffic(swarm.encounters.current,false)
   if(!practice){
    if(!r||r.remaining<480)shelters(swarm.shelters)
@@ -2162,8 +2179,9 @@ G.hud=function(game,el){
   ctx.save()
   const top=s.loss>=1?s.z+1:s.pos.z
   ctx.beginPath()
-  for(let i=0;i<s.shape.length;i++){
-   const [u,v]=s.shape[i],[a,b]=xy(roof.set(u,v,top))
+  const outline=s.loss>=1?s.shape:s.roofEdge||s.shape
+  for(let i=0;i<outline.length;i++){
+   const [u,v,h]=outline[i],[a,b]=xy(roof.set(u,v,h==null?top:s.z+h))
    if(i)ctx.lineTo(a,b);else ctx.moveTo(a,b)
   }
   ctx.closePath()
@@ -2370,7 +2388,7 @@ G.hud=function(game,el){
   ui.pan.classList.toggle('nf-warn',!!key)
   if(touchPan){
    const arrows={w:'↑',a:'←',s:'↓',d:'→'}
-   text(ui.panlabel,key?label+' '+arrows[key]:'2 fingers · Pan')
+   text(ui.panlabel,key?label+' '+arrows[key]:game.flightTime<5?'Drag to aim · Hold radar to fire':'2 fingers · Pan')
   }else{
    text(ui.panlabel,label||'Pan')
    for(const e of keys){

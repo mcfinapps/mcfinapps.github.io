@@ -254,6 +254,20 @@ G.vehicles=function(game){
    write(c.mesh,c.i,c.original,c.paint);c.sunk=c.ruined=false;c.loss=0;c.wreckedAt=0;c.original=c.paint=null
   }
  }
- return {track:m=>{if(scanned)track(m)},intercept,step,blast,settle,repair,get moving(){return moving.size}}
+ // Query only nearby streamed parking batches when a squad comes under fire.
+ function cover(p,r){
+  const found=[]
+  for(const [mesh,cars] of groups){
+   if(!mesh.parent||!mesh.visible||cars.bounds.distanceToPoint(p)>r)continue
+   const a=mesh.instanceMatrix.array
+   for(const c of cars){
+    if(c.sunk||c.loss>=1||moving.has(c))continue
+    const j=c.i*16,x=a[j+12],y=a[j+13]
+    if((x-p.x)**2+(y-p.y)**2<=r*r)found.push({x,y})
+   }
+  }
+  return found
+ }
+ return {cover,track:m=>{if(scanned)track(m)},intercept,step,blast,settle,repair,get moving(){return moving.size}}
 }
 })(window.Nightfall ||= {})

@@ -370,14 +370,14 @@ G.rescue=function(game,mobile=false){
    }`})
  const layers=[]
  function batch(name,geometry,n,material=surfaces){
-  if(material===surfaces&&!geometry.hasAttribute('color')){
+  if(material.isMeshLambertMaterial===true&&!geometry.hasAttribute('color')){
    const white=new Float32Array(geometry.attributes.position.count*3).fill(1)
    geometry.setAttribute('color',new T.BufferAttribute(white,3))
   }
-  if(material===surfaces&&!geometry.hasAttribute('panel'))
+  if(material.isMeshLambertMaterial===true&&!geometry.hasAttribute('panel'))
    geometry.setAttribute('panel',new T.BufferAttribute(new Float32Array(2*geometry.attributes.position.count),2))
   const mesh=new T.InstancedMesh(geometry,material,n)
-  mesh.receiveShadow=material===surfaces
+  mesh.receiveShadow=material.isMeshLambertMaterial===true
   mesh.name='Nightfall · '+name;mesh.frustumCulled=false;mesh.visible=false
   const energy=new T.InstancedBufferAttribute(new Float32Array(2*n),2)
   geometry.setAttribute('energy',energy)
@@ -391,14 +391,17 @@ G.rescue=function(game,mobile=false){
    energy.setXY(i,heat,lit)
   }
  }
- const hawk=mobile?null:batch('Black Hawk',hawkBody(),1)
+ const bakedHawk=!mobile&&G.blackHawkAsset?.(batch,G.fieldMaterial(game.env,mode,fade))
+ const hawk=mobile||bakedHawk?null:batch('Black Hawk',hawkBody(),1)
  const box=batch('rescue detail',new T.BoxGeometry(),mobile?336:220)
  const oval=batch('airframe',new T.SphereGeometry(.5,12,8),60)
- const ambulance=batch('ambulance',coachBody('van'),1)
- const coach=mobile?null:batch('passenger bus',coachBody('bus'),1)
- const scout=mobile?null:batch('scout',coachBody('lead'),1)
- const hauler=mobile?batch('relief truck',coachBody('truck'),4):null
- const technical=mobile?batch('bandit pickup',coachBody('pickup'),2):null
+ const staged=G.stagedFleet(batch,game.env,mode,fade)
+ const ambulance=staged.vehicle('01-ambulance',mobile?4:1)
+ const coach=mobile?null:staged.vehicle('07-shuttle-bus',1)
+ const scout=mobile?null:staged.vehicle('04-escort',1)
+ const hauler=mobile?staged.vehicle('06-relief-truck',4):null
+ const technical=mobile?staged.vehicle('05-armed-pickup',4):null
+ const gunner=mobile?staged.turret('05-armed-pickup',['Mount','Operator'],4):null
  const shade=batch('support shadows',new T.PlaneGeometry(1,1),20,ground)
  // A ribbed half dome, with alternating sewn gores and a vent at the apex.
  const fabric=new T.SphereGeometry(.5,20,6,0,PI*2,.09,1.46)
@@ -435,22 +438,22 @@ G.rescue=function(game,mobile=false){
   const {p,face,hp}=event.van
   const sample=d=>game.world.floor(p.x+cos(face)*d,p.y+sin(face)*d)
   const pitch=T.MathUtils.clamp(Math.atan2(sample(-2)-sample(2),4),-.22,.22)
-  shadow(p,face,8.5,4.7,.72,true)
+  shadow(p,face,event.bus?7.7:8.5,event.bus?4:4.3,.72,true)
   axis(p,face,pitch)
   part(event.bus?coach:ambulance,0,0,0,1,1,1,hp?white:olive,.26,hp?0:-1)
   if(!hp)return
   if(event.bus){
-   part(box,3.346,0,2.638,.072,.99,.127,signal,.38,1.15)
+   part(box,1.93,0,2.30,.10,.99,.127,signal,.38,1.15)
    for(const d of [-1,1]){
-    part(box,3.37,d*.873,1.037,.123,.414,.171,signal,.33,1.7)
-    part(box,-3.39,d*.98,1.143,.096,.165,.537,0xd7300a,.41,event.loading?1.48:.31)
+    part(box,2.89,d*.74,.93,.10,.34,.12,signal,.33,1.7)
+    part(box,-2.93,d*.77,1.03,.05,.24,.11,0xd7300a,.41,event.loading?1.48:.31)
    }
   }else for(const d of [-1,1]){
    const flash=sin(event.age*18)*d>.06
-   part(box,.87,d*.673,2.998,.504,.66,.173,0x3695ff,.53,flash?5:.25)
-   part(box,-2.841,d*.732,2.911,.374,.485,.159,0x0885ff,.52,flash?.26:4)
-   part(box,3.145,d*.872,1.008,.224,.341,.229,signal,.33,1.9)
-   part(box,-3.188,d*1.019,1.255,.151,.184,.692,0xe03012,.37,event.loading?1.6:.26)
+   part(box,.79,d*.66,2.92,.32,.8,.17,0x3695ff,.53,flash?5:.25)
+   part(box,-3.03,d*.72,2.90,.22,.5,.15,0x0885ff,.52,flash?.26:4)
+   part(box,3.22,d*.77,.97,.10,.32,.17,signal,.33,1.9)
+   part(box,-3.16,d*.95,1.12,.05,.15,.42,0xe03012,.37,event.loading?1.6:.26)
   }
  }
  function escort(r){
@@ -459,13 +462,13 @@ G.rescue=function(game,mobile=false){
   const p=u.p,a=u.face
   const sample=d=>game.world.floor(p.x+cos(a)*d,p.y+sin(a)*d)
   const pitch=T.MathUtils.clamp(Math.atan2(sample(-2)-sample(2),4),-.22,.22)
-  shadow(p,a,7.22,4.23,.74,true)
+  shadow(p,a,5.9,3.35,.74,true)
   axis(p,a,pitch)
   part(scout,0,0,0,1,1,1,olive,.26)
   for(const d of [-1,1]){
-   part(box,.51,d*.519,2.431,.319,.839,.198,0x409aff,.55,sin(r.age*18)*d>.06?4:.1)
-   part(box,2.827,d*.941,1.018,.162,.287,.227,signal,.39,1.6)
-   part(box,-2.86,d*.961,1.037,.119,.23,.22,0xfb3d20,.4,r.loading?1.5:.42)
+   part(box,.49,d*.31,2.06,.30,.56,.15,0x409aff,.55,sin(r.age*18)*d>.06?4:.1)
+   part(box,2.21,d*.6,.93,.06,.19,.19,signal,.39,1.6)
+   part(box,-2.235,d*.72,.95,.05,.10,.12,0xfb3d20,.4,r.loading?1.5:.42)
   }
  }
  function blackHawk(event){
@@ -474,19 +477,20 @@ G.rescue=function(game,mobile=false){
   const angle=event.age*16
   shadow(s.p,s.face,16,6,.45)
   axis(s.p,s.face,s.pitch,(s.roll||0)+.018*sin(event.age*1.7))
-  part(hawk,0,0,0,1,1,1,0xffffff,.27)
+  if(bakedHawk)bakedHawk(parent,angle)
+  else part(hawk,0,0,0,1,1,1,0xffffff,.27)
   for(const side of [-1,1]){
-   part(box,1.43,side*1.769,-.61,.269,.18,.18,side===1?0xff3938:0x42ff9c,.34,1.9)
+   part(box,1.43,side*(bakedHawk?1.38:1.769),bakedHawk?-.46:-.61,.269,.18,.18,side===1?0xff3938:0x42ff9c,.34,1.9)
    if(event.ropes&&event.lift&&side===1){
     const h=event.rider?s.p.z-event.rider.p.z-2.1:(s.p.z-origin.z-.45)*min(1,t*1.5)
-    bar(0,side*1.76,-.22,.025,side*1.76,-max(.22,h),.085,metal)
+    bar(0,side*(bakedHawk?1.26:1.76),-.22,.025,side*(bakedHawk?1.26:1.76),-max(.22,h),.085,metal)
    }else if(event.ropes&&!event.lift){
     const h=(s.p.z-origin.z)*min(1,(t-6)*1.8,(11-t)*2)
-    bar(0,side*1.76,-.22,.13*sin(t),side*1.76,-h,.081,metal)
+    bar(0,side*(bakedHawk?1.26:1.76),-.22,.13*sin(t),side*(bakedHawk?1.26:1.76),-h,.081,metal)
    }
   }
   // Swept blade tips and a canted tail rotor, with the hub kept fixed.
-  for(let i=0;i<4;i++){
+  if(!bakedHawk)for(let i=0;i<4;i++){
    const k=angle+PI*.5*i,c=cos(k),v=sin(k)
    part(box,.55*c,.55*v,2.52,.62,.207,.142,metal,.28,0,k)
    part(box,4.23*c,4.23*v,2.53,7.05,.48,.083,black,.13,0,k)
@@ -496,7 +500,7 @@ G.rescue=function(game,mobile=false){
    bar(-10.03,-.52,3.31,-10.03+1.54*x,-.52+1.54*y,3.31+1.54*z,.169,rubber)
    bar(-10.03+1.54*x,-.52+1.54*y,3.31+1.54*z,-10.03+1.69*x,-.52+1.69*y,3.31+1.69*z,.169,0xdaba5f)
   }
-  part(box,-10.1,0,3.591,.22,.21,.17,0xff4432,.3,sin(5*t)>.68?6:.08)
+  part(box,bakedHawk?-10.36:-10.1,0,bakedHawk?2.395:3.591,.22,.21,.17,0xff4432,.3,sin(5*t)>.68?6:.08)
  }
  function person(u,r){
   const down=u.phase==='drop'||u.phase==='winch'
@@ -539,7 +543,7 @@ G.rescue=function(game,mobile=false){
   const sample=d=>game.world.floor(p.x+cos(face)*d,p.y+sin(face)*d)
   const pitch=T.MathUtils.clamp(Math.atan2(sample(-2)-sample(2),4),-.24,.24)
   const w=u.wreck
-  shadow(p,face,7.7*l,4.2,.73/(1+(w?.lift||0)),true)
+  shadow(p,face,cargo?10.2:u.kind==='van'?8.5:7,cargo?4.7:u.kind==='van'?4.3:3.4,.73/(1+(w?.lift||0)),true)
   axis(p,face,pitch+(w?.tilt||0),w?.roll||0)
   if(w){
    // Pivot at chassis height, keeping the grounded side above the road.
@@ -550,25 +554,19 @@ G.rescue=function(game,mobile=false){
   part(cargo?hauler:u.kind==='van'?ambulance:technical,0,0,0,1,1,1,body,.26,dead?-1:0)
   if(dead)return
   if(!cargo){
-   part(box,.588,0,2.369,.456,2.282,.079,trim,.23)
-   part(box,-.78,0,1.86,.18,.18,1.28,metal)
+   part(box,-.04,0,1.82,.42,1.32,.05,trim,.23)
    const dir=u.aim?u.fireAngle-face:0
-   const c=cos(dir),s=sin(dir)
-   // Keep the gunner and grips with the rotating mount.
-   part(oval,-.78-.677*c,-.677*s,2.064,.557,.771,.936,0x453531,.82,0,dir)
-   part(oval,-.78-.609*c,-.609*s,2.739,.427,.451,.481,0x252229,.97,0,dir)
-   for(const d of [-1,1])bar(-.78-.567*c-.302*d*s,-.567*s+.302*d*c,2.344,-.78-.186*c-.11*d*s,-.186*s+.11*d*c,2.476,.151,trim,.74)
-   part(box,-.78+.68*c,.68*s,2.52,2.14,.161,.191,black,.72,0,dir)
+   gunner(parent,dir,body)
   }
   for(const s of [-1,1]){
-   part(box,cargo?3.523:2.825,s*.901,cargo?1.063:1.04,.189,.322,.214,signal,.42,1.4)
-   part(box,cargo?-3.592:-2.84,s*.889,1.075,.149,.326,.216,0xcb3027,.35,.47)
-   if(cargo)part(box,1.838,s*.784,3.19,.376,.429,.229,trim,.58,sin(17*r.age+u.index)*s>.31?4.7:.34)
+   part(box,cargo?3.98:2.60,s*(cargo?.88:.68),cargo?.9:.92,.08,.22,.16,signal,.42,1.4)
+   part(box,cargo?-3.87:-2.65,s*(cargo?1.05:.82),cargo?1.28:.93,.05,.2,.14,0xcb3027,.35,.47)
+   if(cargo)part(box,3.15,s*.72,2.84,.3,.36,.16,trim,.58,sin(17*r.age+u.index)*s>.31?4.7:.34)
   }
  }
  function streetPerson(r,u){
   const dead=!u.hp,blueTeam=u.kind==='recon',civil=u.kind==='civilian'
-  const fall=dead?min(1,(r.age-u.dead)*2.29):min(1,u.down*3.1)
+  const fall=u.prone?1:dead?min(1,(r.age-u.dead)*2.29):min(1,u.down*3.1)
   const step=sin(u.stride)*min(1,((u.red?r.gang:r.crew).speed+(u.jog||0))/1.35)
   const aim=u.aim?u.fireAngle:u.face
   const coat=blueTeam?sage:civil?[0xb3a99b,0x496585,0xd4a15b][u.variant%3]:
@@ -577,6 +575,7 @@ G.rescue=function(game,mobile=false){
   const warmth=dead?.31:.91
   shadow(u.p,u.face,2.18,1.48,.63)
   axis(u.p,dead?u.fall:aim,fall*1.38)
+  if(u.prone){parent.elements[12]-=.94*cos(aim);parent.elements[13]-=.94*sin(aim)}
   const rise=.07*abs(step)
   part(box,0,0,1.32+rise,.56,.81,.94,coat,warmth)
   part(oval,.12,0,2.02+rise,.53,.56,.6,u.red?0x352c2b:0xc79570,warmth)
@@ -585,10 +584,16 @@ G.rescue=function(game,mobile=false){
   if(u.cargo)part(box,-.56,0,1.3+rise,.52,.86,.89,0xe29d3e,.39)
   for(const s of [-1,1]){
    const off=.44*step*s
+   if(u.prone){
+    bar(.03,s*.19,1.09,-.08,s*.31,.18+off*.4,.27,0x303645,warmth)
+    bar(0,s*.381,1.65,.21,s*.44,2.1-off*.6,.216,coat,warmth)
+    continue
+   }
    bar(.03,s*.19,1.09+rise,off,s*.235,.18,.27,0x303645,warmth)
    bar(0,s*.381,1.65+rise,(civil?.14-off:s>0?.36:.75),s*.25,civil?1.03+abs(off):1.4+rise,.216,coat,warmth)
   }
-  if(!civil)bar(.16,.18,1.47+rise,1.16,.06,1.54+rise,.135,black,.66)
+  if(u.prone)bar(.14,.29,1.56,.14,.29,2.64,.135,black,.66)
+  else if(!civil)bar(.16,.18,1.47+rise,1.16,.06,1.54+rise,.135,black,.66)
  }
  function journey(r){
   clear()
@@ -601,7 +606,7 @@ G.rescue=function(game,mobile=false){
    if(u.flash>0&&u.hp){
     axis(u.p,u.fireAngle)
     const x=u.vehicle?2.9:1.21
-    part(oval,x,0,u.vehicle?2.47:1.53,.61,.45,.45,signal,1,6)
+    part(oval,x,0,u.vehicle?1.7:1.53,.61,.45,.45,signal,1,6)
    }
   }
   send()

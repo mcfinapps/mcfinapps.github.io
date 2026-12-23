@@ -229,18 +229,16 @@ G.encounters=function(game,radio,kill){
   lane(r,u)
   if(w.stop)fx.ignite(u.p,1.95,6,'scrap:'+u.p.x+':'+game.t,true)
  }
- // Pick a short, dry run to a wall or a clear shoulder. Each survivor
+ // Pick a short, dry crawl to a wall or a clear shoulder. Each survivor
  // chooses separately. Keep the route back so nobody snaps to the road.
  function scatter(r,u,p){
   if(u.run||u.vehicle||u.down||!u.hp||u.p.distanceToSquared(p)>48**2||r.age<(u.duckUntil||0))return
   const origin=u.p.clone();origin.z+=1
   const room=world.streetWalls(origin),away=atan2(u.p.y-p.y,u.p.x-p.x)
   const side=u.index%2?1:-1
-  let best=-Infinity,dest
-  for(const turn of [1.12,-1.12,.42,-.42,1.76,-1.76]){
-   const angle=away+turn*side,reach=room(origin,angle,16,1.1)
-   if(reach<3)continue
-   const distance=min(reach,9+random()*5),v=u.p.clone()
+  let best=-Infinity,dest=u.p.clone(),entry=null
+  function consider(angle,distance,bonus,door=null){
+   const v=u.p.clone()
    let safe=true
    for(let j=1;j<=Math.ceil(distance);j++){
     const step=min(distance,j)
@@ -249,15 +247,24 @@ G.encounters=function(game,radio,kill){
     if(!Number.isFinite(z)||abs(z-v.z)>1.1||world.wet(v.x,v.y)){safe=false;break}
     v.z=z
    }
-   if(!safe||r.gang.list.some(o=>o!==u&&o.hp&&(o.run?.dest||o.p).distanceToSquared(v)<4**2))continue
-   const score=(reach<=distance+.1?11:0)+distance*.5+v.distanceTo(p)*.3+random()*2
-   if(score>best){best=score;dest=v}
+   if(!safe||r.gang.list.some(o=>o!==u&&o.hp&&(o.run?.dest||o.p).distanceToSquared(v)<4**2))return
+   const score=bonus-distance*.5+v.distanceTo(p)*.3+random()*2
+   if(score>best){best=score;dest=v;entry=door}
   }
-  u.duckUntil=r.age+2
-  if(dest){
-   u.run={home:u.p.clone(),dest,wait:.12+random()*.32,hold:1.6+random()*3,returning:false}
-   u.aim=u.flash=0
+  function approach(o,bonus,door){
+   const dx=o.x-origin.x,dy=o.y-origin.y,d=hypot(dx,dy),angle=atan2(dy,dx)
+   if(room(origin,angle,d,0)>=d-(door?.55:.05))consider(angle,d,bonus,door)
   }
+  for(const o of world.openings?.(origin,13)||[])approach(o,o.door?36:24,o)
+  // Cars hide the silhouette but provide no additional blast resistance.
+  for(const car of game.vehicles?.cover?.(u.p,13)||[])approach(car,28,null)
+  for(const turn of [1.12,-1.12,.42,-.42,1.76,-1.76]){
+   const angle=away+turn*side,reach=room(origin,angle,16,1.1)
+   if(reach>=3)consider(angle,min(reach,6+random()*4),reach<=10?11:0)
+  }
+  u.prone=true
+  u.run={home:u.p.clone(),dest,entry,wait:.12+random()*.32,hold:1.6+random()*2,returning:false}
+  u.aim=u.flash=u.jog=0
  }
  function maneuver(r,u,dt){
   const run=u.run
@@ -265,7 +272,7 @@ G.encounters=function(game,radio,kill){
   const goal=run.returning?run.home:run.dest
   const dx=goal.x-u.p.x,dy=goal.y-u.p.y,d=hypot(dx,dy)
   if(d>.03){
-   u.jog=run.returning?3.5:5.2
+   u.jog=run.returning?3.5:1.55
    const f=min(1,dt*u.jog/d)
    u.face=atan2(dy,dx);u.stride+=dt*u.jog*3.25
    u.p.x+=dx*f;u.p.y+=dy*f;u.p.z=world.floor(u.p.x,u.p.y)+.07
@@ -273,12 +280,15 @@ G.encounters=function(game,radio,kill){
   }
   u.jog=0
   if(run.returning){u.run=null;u.duckUntil=r.age+1.5}
-  else if((run.hold-=dt)<=0)run.returning=true
+  else{
+   u.inside=!!run.entry&&!(world.structuralState?.(run.entry.id)?.loss>0)
+   if((run.hold-=dt)<=0){u.inside=u.prone=false;run.returning=true}
+  }
  }
  function blast(f,radius){
   if(!op||op.end||!game.practice&&!op.mission||f.sonic||f.doused)return
   const r=op
-  if(r.mission&&!f.scattered&&!f.secondary&&!f.fuel){
+  if(!f.scattered&&!f.secondary&&!f.fuel){
    f.scattered=true
    for(const u of r.gang.list)scatter(r,u,f.p)
   }
@@ -290,7 +300,7 @@ G.encounters=function(game,radio,kill){
    if(f.fuel&&f.blocked(u.p))continue
    const close=1-gap/f.r,fire=f.w.round==='ember'
    const peak=f.fuel?110:fire?(u.vehicle?46:37):f.w.round==='wave'?(f.i===2?93:37):f.w.power*1.27
-   const amount=peak*close*close
+   const amount=peak*close*close*(u.prone&&gap>.45?.30:1)
    if(amount<(u.vehicle?1.4:.84))continue
    if(f.i>0&&gap>3){
     f.screen??=world.streetWalls(f.p)
@@ -339,6 +349,7 @@ G.encounters=function(game,radio,kill){
    else r.say('RWOUND')
   }
   if(u===r.thief&&!r.stolen){r.thief=null;r.take=0}
+  u.prone=false;u.run=null;u.inside=false
   u.dead=r.age
   u.fall=atan2(u.p.y-p.y,u.p.x-p.x)
   if(u.vehicle){
@@ -366,9 +377,9 @@ G.encounters=function(game,radio,kill){
   let limit=p.distanceToSquared(from),answer=surface
   for(const u of op.units){
    if(u.safe||!u.hp&&!u.vehicle||inbound.distanceSqToPoint(u.p)>(u.vehicle?29:7))continue
-   const x=u.vehicle?(u.kind==='truck'?3.64:u.kind==='van'?3.18:2.74):.38
+   const x=u.vehicle?(u.kind==='truck'?3.64:u.kind==='van'?3.18:2.74):u.prone?1.12:.38
    const y=u.vehicle?1.23:.44
-   const z=u.vehicle?(u.kind==='pickup'?2.31:3.04):u.down?.64:2.28
+   const z=u.vehicle?(u.kind==='pickup'?2.31:3.04):u.down||u.prone?.64:2.28
    box.min.set(-x,-y,.14);box.max.set(x,y,z)
    local.origin.subVectors(from,u.p).applyAxisAngle(axis,-u.face)
    local.direction.copy(inbound.direction).applyAxisAngle(axis,-u.face)
@@ -402,9 +413,9 @@ G.encounters=function(game,radio,kill){
  }
  function shoot(r,u,list,mobs){
   u.ready=.34+random()*.2
-  if(u===r.thief||u.kind==='civilian'||u.kind==='van'||u.kind==='truck'&&u.index>1)return
+  if(u.prone||u===r.thief||u.kind==='civilian'||u.kind==='van'||u.kind==='truck'&&u.index>1)return
   let v=null,d=u.red?63:53,infected=false
-  for(const o of list)if(o.hp>0){
+  for(const o of list)if(o.hp>0&&!o.inside){
    const dist=u.p.distanceTo(o.p)
    if(dist<d){v=o;d=dist}
   }
@@ -447,7 +458,7 @@ G.encounters=function(game,radio,kill){
   if(!op||op.end||!m.walk||m.hidden>0||m.inside||m.gone||m.sinking)return false
   let v=null,d=19
   for(const u of op.units){
-   if(!u.hp)continue
+   if(!u.hp||u.inside)continue
    const dist=u.p.distanceToSquared(m.p)
    if(dist<d*d){v=u;d=Math.sqrt(dist)}
   }
@@ -491,7 +502,7 @@ G.encounters=function(game,radio,kill){
    r.take=0
   }
   const u=r.thief
-  if(!u||u.down)return
+  if(!u||u.down||u.run)return
   // Follow the checked bend right up to the nearest occupied truck.
   // Never send the runner diagonally through a building on the corner.
   const gap=(r.gang.cursor-r.crew.cursor)*r.crew.sign+u.delay+blue.delay
@@ -525,6 +536,7 @@ G.encounters=function(game,radio,kill){
   const pace=reverse?-3.8:stop?0:min(t.pace,limit*.78)
   t.speed+=(pace-t.speed)*(1-exp(-dt*(hold||limit<13?2.9:1.6)))
   if(!reverse)t.speed=min(t.speed,max(0,limit)/max(dt,.001))
+  if(t===r.gang&&t.list.some(u=>u.hp&&u.run))t.speed=0
   t.cursor=clamp(t.cursor+t.sign*t.speed*dt,0,r.route.length)
   for(const u of t.list){
    if(!u.hp)continue
@@ -540,7 +552,8 @@ G.encounters=function(game,radio,kill){
    u.aim=max(0,u.aim-dt);u.down=max(0,u.down-dt)
    if(!u.down&&u.hp){
     if(reverse&&!u.vehicle)u.escaping=true
-    place(r,t,u,dt)
+    if(u.run)maneuver(r,u,dt)
+    else place(r,t,u,dt)
     u.ready-=dt
    }
   }
@@ -737,7 +750,7 @@ G.encounters=function(game,radio,kill){
    r.heat=heat;r.scanAt=r.age+.136
    for(const u of r.gang.list)if(u.hp){
     const h=u.vehicle?2.45:1.62
-    u.seen=!world.screened(u.p,h,env.camera.position)&&(heat||!env.groves?.obscured(u.p,h,env.camera.position))
+    u.seen=!u.inside&&!world.screened(u.p,h,env.camera.position)&&(heat||!env.groves?.obscured(u.p,h,env.camera.position))
     if(r.mission&&u.seen&&!r.identified&&visible(u.p,1)){game.journal?.contact(11);r.identified=true}
    }
   }
@@ -764,13 +777,13 @@ G.encounters=function(game,radio,kill){
    if(!u.hp){
     r.recovered=true;r.stolen=false;r.exit=0
     report(r,'Supplies recovered   /   Cover the withdrawal')
-   }else{
+   }else if(!u.run){
     u.jog=2.92;u.delay+=u.jog*dt
    }
   }
   if(blue&&!r.stolen){
    for(const u of r.units){
-    if(u.deploy){
+    if(u.deploy&&!u.run){
      const t=min(1,(r.age-u.deploy)/1.82)
      u.lateral=(u.index%2?1:-1)*t*1.69;u.delay=-2.6-4.5*t
      if(t===1)u.deploy=0

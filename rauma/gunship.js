@@ -267,7 +267,7 @@ G.start=function(env){
  const draw=sensors(env),held=new Set(),rays=new T.Raycaster(),ndc=new T.Vector2()
  const ship=G.airframe(),fx=G.effects(env),sound=G.audio(),world=G.destruction(env)
  const base=new V(),beacon=new V(),focus=new V(),offset=new V()
- let syncMouse=true,aimWidth=innerWidth,aimHeight=innerHeight
+ let mouseX,mouseY,aimWidth=innerWidth,aimHeight=innerHeight
  const pivot={x:0,y:0,goal:0},zoomShift=new V(),zoomEye=new V()
  const rounds=[],texts=[],aim={x:innerWidth*.5,y:innerHeight*.5}
  const game={env,base,beacon,ship,fx,sound,world,aim,guns,optics,focus,held,rounds,texts,detailEye:new V(),slew:0,
@@ -368,11 +368,11 @@ G.start=function(env){
  }
  function pan(p){return clamp(p.clone().project(camera).x,-1,1)}
  function release(){
-  syncMouse=true
+  mouseX=mouseY=undefined
   handling.stop()
   aim.edgeMouse=false
   held.clear();keyFire=false;game.trigger=false;game.queued=0
-  touches.clear();panning=null;touchShot=null;stationTap=null;pinching=false;controlPointers.clear()
+  touches.clear();panning=null;beforeTouch=null;stopRadar();stationTap=null;pinching=false;controlPointers.clear()
  }
  function pause(flag,screen='pause',detail=null){
   release();game.paused=flag;sound.pause(flag)
@@ -619,7 +619,7 @@ G.start=function(env){
   clock.start(game.site,carry)
   // Start on daylight optics. Weather advice is advisory and the
   // operator's choice persists through every subsequent sector.
-  syncMouse=true;aim.edgeMouse=false;pivot.goal=0
+  mouseX=mouseY=undefined;aim.edgeMouse=false;pivot.goal=0
   aim.x=innerWidth*.5;aim.y=innerHeight*.5;aim.risk=aim.sampleUntil=aim.edgeTime=aim.deniedUntil=0;aim.blocked='';aim.limited=false
   vehicles.settle();harbour.settle();cranes.settle();roadside.settle();timber?.settle()
   world.tanks.stop();texts.length=rounds.length=0;fx.clear()
@@ -673,7 +673,7 @@ G.start=function(env){
  }
  function setWeapon(n){
   if(n<0||n>=guns.length||n===game.weapon)return
-  handling.stop();keyFire=false;game.trigger=false;touchShot=null;game.weapon=n;game.queued=0;sound.select(n)
+  handling.stop();keyFire=false;game.trigger=false;stopRadar();game.weapon=n;game.queued=0;sound.select(n)
  }
  function selectTier(n){
   if(!game.isTitle||game.site.goals.length===n)return
@@ -754,7 +754,17 @@ G.start=function(env){
   if(cmd==='fullscreen'){
    const el=document.documentElement
    if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen)?.call(document)?.catch?.(()=>{})
-   else (el.requestFullscreen||el.webkitRequestFullscreen)?.call(el)?.catch?.(()=>{})
+   else{
+    const help=()=>{
+     if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)alert('Nightfall is already running as a web app.')
+     else if(/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+      alert('For a larger view, open Nightfall in Safari. Tap Share → Add to Home Screen, enable Open as Web App if shown, then tap Add. Launch from the new icon. Your web app may have a separate save.')
+     else alert('Full screen is unavailable in this browser.')
+    }
+    const request=el.requestFullscreen||el.webkitRequestFullscreen
+    if(!request||(document.fullscreenEnabled??document.webkitFullscreenEnabled)===false)help()
+    else try{request.call(el)?.catch?.(help)}catch{help()}
+   }
    return
   }
   if(ui.open==='city'||ui.open==='city-victory'){
@@ -1071,6 +1081,7 @@ G.start=function(env){
    else if(hit.under?.id&&hit.under.p.distanceTo(p)<3.5)surface=hit.under
   }
   const effect=groundHit&&!surface.loose?world.damage(surface,i,w.damage,w.round,w.radius):null
+  if(effect?.fragments)for(const f of effect.fragments)fx.scatter(game,f.origin,f.fabric,i,f.fall)
   const bridge=groundHit&&spans.impact(hit,i,w)
   if(bridge&&swarm.hunt?.mode==='cut'&&swarm.hunt.targets.some(t=>t.b===bridge||t.b?.id===hit.bridge))G.merit.contact(hit.trace)
   const cracked=water&&ice.impact(p,i,w)
@@ -1079,7 +1090,23 @@ G.start=function(env){
   swarm.impact(hit,i,w)
   campaign.run?.scene?.hit(hit,i,w)
   if(groundHit){
-   harbour.blast(hit,i,w);cranes.blast(hit,i,w);roadside.blast(hit,i,w);timber?.blast(hit,i,w)
+   harbour.blast(hit,i,w);cranes.blast(hit,i,w);roadside.blast(hit,i,w)
+   const trunk=timber?.blast(hit,i,w)
+   // These are airborne returns. The danger-close handset stays immediate.
+   if(sound.enabled&&!closeReport&&water&&!i&&(!ice.active||ice.open(p.x,p.y)))
+    handling.ground(p,'detail','water',pan(p))
+   if(sound.enabled&&!closeReport&&!water){
+    const direct=effect?.fragments?.find(f=>f.direct)
+    const metal=hit.vehicle||hit.unit||hit.loose||hit.layer==='fixture'||hit.layer==='furniture'
+    const detail=key=>handling.ground(p,'detail',key,pan(p))
+    if(!i)detail(metal?'steel':hit.bridge?spans.material(hit.bridge):hit.id?
+     (direct?.fabric==='wood'?'wood':direct?.fabric==='sheet'?'steel':'wall'):
+     trunk?'wood':world.roadAt(p.x,p.y)?'road':'soil')
+    if(direct&&direct.fabric!=='sheet'&&(direct.fall||Math.abs(hit.n?.z)<.45)&&
+       Math.random()<(direct.fall?.45:i?.18:.04))detail('glass')
+    if(bridge?.broken)handling.ground(p,'detail',bridge.wood?'snap':'stone',pan(p),true)
+    else if(effect?.destroyed||effect?.section===2)detail(effect.fragments.some(f=>f.fall&&f.fabric==='wood')?'snap':'stone')
+   }
    if(!water)vehicles.blast(p,i,hit.vehicle,w)
   }
   {
@@ -1091,24 +1118,26 @@ G.start=function(env){
     const type=w.round==='wave'?26:w.round==='ember'?27:23
     fx.pressure(p,w.waveRadius??w.radius,w.waveTime,i===2,water?null:world.floor,type,0,w.radius)
    }
-   if(groundHit&&w.fireTime&&!water)fx.incendiary(p,w.radius,w.fireTime,world.floor,world.wet,effect?.surface)
+   if(groundHit&&w.fireTime&&!water)fx.incendiary(p,w.radius,w.fireTime,world.floor,world.wet,effect?.surface,i===2)
    if(effect)for(const burn of effect.burns){
     const c=new V().fromArray(burn.p)
-    fx.ignite(c,burn.r,burn.life,burn.id,true,burn.roof&&effect.surface)
+    fx.ignite(c,burn.r,burn.life,burn.id,true,burn.roof&&effect.surface,i===2)
     if(burn.fall)fx.settle(burn.id,burn.base)
    }
-   if(effect?.section===2){
-    fx.collapse(p);handling.ground(p,'fracture','building_collapse',pan(p))
-   }
+   if(effect?.section===2)fx.collapse(p)
+   if(effect?.section===2||effect?.destroyed)
+    handling.ground(p,'fracture','building_collapse',pan(p),false,effect.collapseSize)
    if(effect?.destroyed){
-    handling.ground(p,'fracture','building_collapse',pan(p))
     game.stats.structures+=effect.destroyed
     journal.learn('city-ruins')
    }
    if(cracked)handling.ground(p,'fracture',i===2?'ice_break_120':'ice_break_40',pan(p))
+   else if(bridge?.wood){
+    if(!bridge.broken)handling.ground(p,'fracture','bridge_wood',pan(p))
+   }
    else if(bridge||hit.layer==='fixture'||hit.loose&&i)handling.ground(p,'fracture','debris_metal',pan(p))
    else if(hit.id||effect?.burns.length){
-    if(!effect?.destroyed&&effect?.section!==2&&effect?.burns.length)handling.ground(p,'fracture','building_partial',pan(p))
+    if(!effect?.destroyed&&effect?.section!==2&&effect?.burns.length)handling.ground(p,'fracture','building_partial',pan(p),false,effect.partialSize)
     if(i||serial%8===0)handling.ground(p,'fracture','debris_masonry',pan(p))
    }
    if(closeReport)sound.radioHit(i,water&&!cracked,pan(p))
@@ -1190,13 +1219,8 @@ G.start=function(env){
   if(!finalApproach&&!airView.active){
    let x=held.has('d')-held.has('a'),y=held.has('w')-held.has('s')
    if(!x&&!y&&aim.edgeMouse&&!panning&&!touches.size&&!game.overFlightControls?.(aim.x,aim.y)){
-    // Ease in equally on all sides. Reach a useful speed before the
-    // pointer enters the macOS fullscreen toolbar activation zone.
-    const band=clamp(Math.min(innerWidth,innerHeight)*.14,56,200)
-    x=smoothstep(aim.x,innerWidth-band,innerWidth)-smoothstep(band-aim.x,0,band)
-    y=smoothstep(band-aim.y,0,band)-smoothstep(aim.y,innerHeight-band,innerHeight)
-    const scale=Math.max(1,Math.hypot(x,y))
-    x/=scale;y/=scale
+    const rate=edgeRate()
+    x=rate.x;y=rate.y
    }
    move(x*speed,y*speed)
   }
@@ -1307,9 +1331,6 @@ G.start=function(env){
    camera.rotateZ(game.shake*.39*Math.sin(32*game.t))
   }
   camera.updateMatrixWorld()
-  if(touchShot&&game.t>=touchShot.at){
-   touchShot=null;game.trigger=true;game.queued=game.t+.14
-  }
   if(!game.isTitle&&!game.paused&&!transition){
    // Spawn tests need the same projection as this exact render, including a fast zoom or pan.
    swarm.tick(game.dt);journal.scan();hangar.flush();city.tick(game.dt)
@@ -1341,7 +1362,7 @@ G.start=function(env){
    }
    const tap=game.queued>game.t
    game.queued=0
-   handling.trigger(game.dt,(game.trigger||keyFire)&&!swarm.ending,fire,tap&&!swarm.ending)
+   handling.trigger(game.dt,(game.trigger||keyFire||radarPointer!==null)&&!swarm.ending,fire,tap&&!swarm.ending)
   }
  }
  function render(now,quality){
@@ -1360,7 +1381,12 @@ G.start=function(env){
  const sight=new V()
  const touches=new Map(),controlPointers=new Set()
  let pinching=false
- let panning=null,touchShot=null,stationTap=null
+ const radarFire=ui.flight.querySelector('#nf-radarFire')
+ let panning=null,beforeTouch=null,stationTap=null,radarPointer=null
+ function stopRadar(){
+  radarPointer=null
+  radarFire.setAttribute('aria-pressed','false')
+ }
  function pickStation(e){
   const tap=stationTap
   stationTap=null
@@ -1387,25 +1413,60 @@ G.start=function(env){
  function inFrame(e){
   return e.clientX>=0&&e.clientX<innerWidth&&e.clientY>=0&&e.clientY<innerHeight
  }
- // The hidden OS cursor can still be over the briefing or exterior view.
- // Reconcile that offset only as the player moves, never on a scroll or click.
- function trackMouse(e){
-  const step=Math.hypot(e.movementX,e.movementY)
-  if(!step)return
-  const dx=e.clientX-aim.x,dy=e.clientY-aim.y,distance=Math.hypot(dx,dy)
-  if(syncMouse&&distance>Math.max(4,2*step)){
-   const f=.5*step/distance
-   aim.x=clamp(aim.x+e.movementX+dx*f,0,innerWidth-1)
-   aim.y=clamp(aim.y+e.movementY+dy*f,0,innerHeight-1)
-   aim.edgeMouse=true
+ // Sample outward pointer velocity in viewport heights per second.
+ // The band gates each axis, never scales it by distance from the border.
+ const edge={x:0,y:0,stamp:0},idleEdge={x:0,y:0}
+ function edgeRate(){
+  return aim.edgeMouse?edge:idleEdge
+ }
+ function sampleEdge(x,y,stamp){
+  const dt=stamp-edge.stamp
+  const dx=x-mouseX,dy=y-mouseY
+  if(aim.edgeMouse&&dx===0&&dy===0)return
+  edge.stamp=stamp
+  const short=Math.min(innerWidth,innerHeight)
+  const band=Math.min(short*.25,clamp(short*.20,72,360))
+  const gain=aim.edgeMouse&&dt>0&&dt<=100?1000/(Math.max(1,dt)*short):0
+  // At the physical border mouse events stop. Hold the approach speed
+  // until the sights leave the band, including while firing.
+  function axis(pos,size,delta,old){
+   const side=pos<band?-1:pos>size-band?1:0
+   if(!side)return 0
+   if(gain&&Number.isFinite(delta)&&delta*side>0)return delta*gain
+   return aim.edgeMouse&&old*side>0?old:side*.25
+  }
+  const vx=axis(x,innerWidth,dx,edge.x)
+  const vy=-axis(y,innerHeight,dy,-edge.y)
+  const scale=Math.max(1,Math.hypot(vx,vy)/1.6)
+  const mix=gain&&edge.sampled?1-Math.exp(-dt/18):1
+  edge.sampled=!!gain
+  function filter(old,v){
+   if(!v)return 0
+   if(!aim.edgeMouse)return v/scale
+   const target=v/scale
+   return old*v>0?old+(target-old)*mix:target
+  }
+  edge.x=filter(edge.x,vx);edge.y=filter(edge.y,vy)
+ }
+ // The reticle and DOM hit testing share one CSS coordinate system.
+ // Ignore stationary overlay replays and stale Safari wheel coordinates.
+ // A small absolute step still counts when Safari rounds movement to zero.
+ function trackMouse(e,overUI){
+  const x=e.clientX,y=e.clientY
+  const travel=Math.hypot(x-mouseX,y-mouseY)
+  if(!overUI&&!e.movementX&&!e.movementY&&Math.hypot(x-aim.x,y-aim.y)>8&&!(travel>0&&travel<=8)){
+   if(!Number.isFinite(travel)){mouseX=x;mouseY=y}
    return
   }
+  if(!overUI)sampleEdge(x,y,e.timeStamp)
   setPointer(e)
+  if(overUI)aim.edgeMouse=false
  }
  function setPointer(e){
   if(!inFrame(e))return false
-  syncMouse=false
+  if(e.type==='pointerdown')sampleEdge(e.clientX,e.clientY,e.timeStamp)
   aim.edgeMouse=e.pointerType==='mouse'
+  if(aim.edgeMouse){mouseX=e.clientX;mouseY=e.clientY}
   aim.x=e.clientX;aim.y=e.clientY
   return true
  }
@@ -1417,6 +1478,17 @@ G.start=function(env){
   aim.edgeMouse=false
   if(!live()||!inFrame(e))return
   controlPointers.delete(e.pointerId)
+  // Keep the firing thumb independent of the aim and pinch contacts.
+  if(e.target===radarFire&&e.pointerType==='touch'&&!airView.active){
+   e.preventDefault()
+   if(radarPointer!==null)return
+   instant()
+   radarFire.setPointerCapture(e.pointerId)
+   radarPointer=e.pointerId
+   radarFire.setAttribute('aria-pressed','true')
+   game.queued=game.t+.145
+   return
+  }
   if(e.target.closest('button,.nf-pin-info')){controlPointers.add(e.pointerId);return}
   instant();e.preventDefault()
   ui.flight.setPointerCapture(e.pointerId)
@@ -1429,23 +1501,22 @@ G.start=function(env){
   if(e.pointerType==='touch'){
    touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
    if(touches.size>1){
-    // Undo a provisional tap when it becomes a pinch. A finger left
-    // over after a zoom is still part of the gesture, not a new aim.
-    if(touchShot){aim.x=touchShot.x;aim.y=touchShot.y}
-    pinching=true;touchShot=null;game.trigger=false;game.queued=0;return
+    // Restore the sight when the first contact becomes part of a pinch.
+    if(beforeTouch){aim.x=beforeTouch.x;aim.y=beforeTouch.y}
+    pinching=true;beforeTouch=null;return
    }
-   // Let a second contact begin a pinch without wasting a howitzer round.
-   // Short taps fire on release. A sustained touch fires at full rate.
-   touchShot={id:e.pointerId,at:game.t+.105,x:aim.x,y:aim.y};setPointer(e);return
+   beforeTouch={x:aim.x,y:aim.y}
+   setPointer(e);return
   }
   if(e.button===2||e.button===1)panning={x:e.clientX,y:e.clientY,id:e.pointerId}
   else if(e.button===0){
-   if(e.pointerType!=='mouse'||!syncMouse)setPointer(e)
+   setPointer(e)
    game.trigger=true;game.queued=game.t+.145
   }
  })
  ui.flight.addEventListener('pointermove',e=>{
-  if(!inFrame(e)||e.target.closest('button,.nf-pin-info')||game.overFlightControls?.(e.clientX,e.clientY))aim.edgeMouse=false
+  const overUI=e.target.closest('button,.nf-pin-info')||game.overFlightControls?.(e.clientX,e.clientY)
+  if(!inFrame(e)||overUI)aim.edgeMouse=false
   if(!live()||controlPointers.has(e.pointerId)||!inFrame(e))return
   if(airView.active){
    const prev=touches.get(e.pointerId)
@@ -1478,28 +1549,26 @@ G.start=function(env){
     move((a.x-b.x)*dx,(b.y-a.y)*dx*1.27);return
    }
    if(pinching)return
-  }else{
-   // A stationary pointer can be dispatched again as an overlay
-   // disappears. Don't snap to the last menu or drag location.
-   if(!e.movementX&&!e.movementY&&e.pointerType==='mouse')return
-   if(!game.trigger&&game.overFlightControls?.(e.clientX,e.clientY))return
   }
-  if(e.target.closest('button,.nf-pin-info'))return
-  if(e.pointerType==='mouse')trackMouse(e)
-  else setPointer(e)
+  if(e.pointerType==='mouse')trackMouse(e,overUI)
+  else if(!e.target.closest('button,.nf-pin-info'))setPointer(e)
  })
  const lift=e=>{
   controlPointers.delete(e.pointerId)
   if(stationTap)pickStation(e)
   if(panning?.id===e.pointerId)panning=null
-  if(touchShot?.id===e.pointerId){
-   if(e.type==='pointerup'&&live()&&setPointer(e))game.queued=game.t+.14
-   touchShot=null
-  }
   touches.delete(e.pointerId)
-  if(!touches.size)pinching=false
+  if(!touches.size){pinching=false;beforeTouch=null}
+  if(e.pointerType==='touch'||e.pointerId===radarPointer){
+   if(e.pointerId===radarPointer){
+    stopRadar()
+    if(e.type!=='pointerup')game.queued=0
+    if(!keyFire&&!game.trigger)handling.stop()
+   }
+   return
+  }
   if(e.type==='pointercancel')game.queued=0
-  if(e.button===0||e.pointerType==='touch'||e.type==='pointercancel'){
+  if(e.button===0||e.type==='pointercancel'){
    game.trigger=false
    if(!keyFire)handling.stop()
   }
@@ -1509,6 +1578,7 @@ G.start=function(env){
  ui.flight.addEventListener('lostpointercapture',e=>{
   // A system gesture or a slide between desktops may take capture
   // without a matching release. Never turn that event into a tap.
+  if(e.pointerId===radarPointer||e.pointerType==='touch'){lift(e);return}
   if(touches.has(e.pointerId)||panning?.id===e.pointerId||e.pointerType==='mouse'&&game.trigger){
    game.trigger=false;game.queued=0
    if(!keyFire)handling.stop()
@@ -1518,7 +1588,6 @@ G.start=function(env){
  ui.flight.addEventListener('wheel',e=>{
   if(!live())return
   stationTap=null;e.preventDefault()
-  syncMouse=true
   // The wheel also fires over pass-through overlays. Only real aiming
   // events move the sight. Never use a wheel's stale HUD coordinates.
   zoomBy(Math.exp(-clamp(e.deltaY*(e.deltaMode===1?.036:.0027),-.48,.48)))
@@ -1568,7 +1637,6 @@ G.start=function(env){
   if(k===' '){instant();keyFire=true;game.queued=game.t+.14;return}
   const cmd=({escape:'pause',p:'pause',h:'help',v:'sensor',c:'view',arrowup:'climb',arrowdown:'descend',r:'center',e:'reload',q:'payload',z:'pulse',n:'respond',
    '1':'weapon0','2':'weapon1','3':'weapon2'})[k]
-  if(cmd?.startsWith('weapon'))syncMouse=true
   if(cmd)action(cmd)
  },true)
  window.addEventListener('keyup',e=>{
@@ -1584,7 +1652,7 @@ G.start=function(env){
   if(!innerWidth||!innerHeight)return
   aim.x*=innerWidth/aimWidth;aim.y*=innerHeight/aimHeight
   aimWidth=innerWidth;aimHeight=innerHeight
-  syncMouse=true;aim.edgeMouse=false
+  mouseX=mouseY=undefined;aim.edgeMouse=false
  })
  return game
 }

@@ -132,6 +132,9 @@ const crew=[
 for(const [id,tile,cost,code,title,stat,base,boost,desc] of crew)
  catalog.push(spec(id,4,tile,cost,code,title,stat,base,boost,desc,'Fitted in every mode. Ground equipment travels with your aircraft and is issued at each defended post.'))
 const steps=['Limited','Standard','Enhanced'],scale=[.75,1,1.25]
+// Tune by time to the centre of a 6,000 m orbit. Each upgrade saves
+// the same number of seconds for a given gun, across all payloads.
+const rotaryTOF=[3.6,3,2.4],relativeVelocity=[1,.7,.4]
 for(const k of catalog)if(!k.path)k.stages=1
 const order=k=>k.path?paths.indexOf(k.path):paths.length
 const groundOrder=['gate','guard','sentry',...Object.keys(charges)]
@@ -348,7 +351,9 @@ function fit(data){
   const cal=[25,40,120][i]
   const heavy=i===2,round=heavy?type:'he'+cal
   const level=p=>rank(data,p+cal)
-  const speed=scale[level('fast')],loader=scale[level('load')],rate=scale[level('rate')]
+  const targetTOF=rotaryTOF[level('fast')]/relativeVelocity[i]
+  const delay=w.delay*targetTOF/G.handling.centreDelay(w,6000)
+  const loader=scale[level('load')],rate=scale[level('rate')]
   const capacity=heavy?1+level('box'):[[29,38,45],[8,10,12]][i][level('box')]
   // The base round permanently inherits this station's power upgrade.
   const special=round==='wave'||round==='ember'
@@ -361,7 +366,7 @@ function fit(data){
    round==='wave'||round==='ember'?w.radius*Math.sqrt(.75):maxHE*mult/1.25
   const volume=reach/w.radius
   const g={...w,capacity,round,designation:special?letter[round]:powerNames[tier],mult,impulse:volume,power:w.power*mult,radius:reach,
-   size:w.size*volume,damage:mult*(w.force??1),delay:w.delay/speed,reload:w.reload/loader,interval:w.interval/rate}
+   size:w.size*volume,damage:mult*(w.force??1),delay,reload:w.reload/loader,interval:w.interval/rate}
   if(heavy){
    // Visual dust and refraction only. Keep the starter front close to
    // the damage radius and reserve the full overrun for VHE.

@@ -79,7 +79,7 @@ G.recordings=function(ac,bus,speechBus=bus){
  // recordings don't monopolize city streaming or delay the opening call.
  async function preload(){
   const names=['fire_25_loop','fire_40','fire_120','impact_25','impact_40','impact_120','impact_120_farther','impact_120_tail',
-   'fire_25_start','fire_25_stop','radio_open','radio_close','selector','weapon_ready','reload_25','reload_120','reload_40','defender_pistol']
+   'fire_25_start','fire_25_stop','radio_open','radio_close','selector','weapon_ready','reload_25','reload_120','reload_40','defender_pistol','shelter_room','shelter_shot']
   const first=names.map(key=>effects[key]?.[0]).filter(Boolean)
   // Large, mutually exclusive units are requested only when fitted.
   const rest=Object.entries(effects).flatMap(([key,files])=>key.startsWith('sonic_')?[]:files).filter(url=>!first.includes(url))
@@ -165,6 +165,7 @@ G.recordings=function(ac,bus,speechBus=bus){
   if(entry.element){
    // A local file opened directly has no same-origin fetch permission.
    const a=entry.element.cloneNode()
+   if(entry.offset)a.currentTime=entry.offset
    a.loop=loop
    let current=volume,timer
    function refresh(){a.volume=Math.min(1,current*.68*(speech?directSpeech:directEffects))}
@@ -199,7 +200,9 @@ G.recordings=function(ac,bus,speechBus=bus){
    low.type='lowpass';low.frequency.value=cut;low.Q.value=-3
    player.connect(low);low.connect(panner)
   }else player.connect(panner)
-  panner.connect(gain);gain.connect(speech?speechBus:field?surface():fx)
+  panner.connect(gain);// Local sounds on an open handset follow the effects slider, but
+  // are part of the call and must survive dialogue ducking.
+  gain.connect(speech?speechBus:layer?.handset?bus:field?surface():fx)
   if(reflect)gain.connect(landscape())
   const node={
    set(v){gain.gain.setTargetAtTime(v,ac.currentTime,outsideMic?.13:.25)},
@@ -222,7 +225,7 @@ G.recordings=function(ac,bus,speechBus=bus){
   }
   player.onended=()=>{active.delete(node);player.disconnect();high?.disconnect();low?.disconnect();panner.disconnect();gain.disconnect()}
   active.add(node)
-  if(layer){player.start(start,layer.offset);player.stop(end)}else player.start(start)
+  if(layer){player.start(start,layer.offset);player.stop(end)}else player.start(start,entry.offset||0)
   return node
  }
  function pick(key){
@@ -285,6 +288,14 @@ G.recordings=function(ac,bus,speechBus=bus){
   }
   return true
  }
+ function detail(key,volume,pan,range,delay){
+  if(!enabled)return
+  const take=pick(key==='water'?'impact_25':'foley_'+key)
+  if(!take)return
+  const far=Math.min(1,Math.max(0,(range-2800)/6400))
+  return play(take,volume*(1-.65*far),pan,false,false,false,false,{
+   floor:80,cut:5600-3950*far,rate:.86+.19*Math.random(),delay,duration:2.2,offset:0,attack:.004})
+ }
  function effect(key,level,pan=0,loop=false){
   if(!enabled||!effects[key])return
   const entry=pick(key)
@@ -303,10 +314,15 @@ G.recordings=function(ac,bus,speechBus=bus){
   return play(pick(key),volume,pan*.16,false,false,false,false,
    {floor:275,cut:3250,rate:.97+.06*Math.random(),duration,offset:0,attack:.004})
  }
- function handset(){
+ function struggle(){
   if(!enabled)return
-  return play(pick('defender_pistol'),.89,.02+Math.random()*.2,false,false,false,false,
-   {floor:265,cut:3240,delay:0,rate:.93+.145*Math.random(),duration:.39,offset:.006})
+  return play(pick('shelter_room'),.74,-.14,false,false,false,false,
+   {handset:true,floor:240,cut:3600,rate:.97+.07*Math.random(),duration:1.62,offset:0,attack:.004})
+ }
+ function handset(accent=false){
+  if(!enabled)return
+  return play(pick('shelter_shot')||pick('defender_pistol'),accent?1.77:1.02,.02+Math.random()*.2,false,false,false,false,
+   {handset:true,floor:accent?145:205,cut:accent?4800:3870,delay:0,rate:accent?.89:.93+.145*Math.random(),duration:.39,offset:0,attack:.001})
  }
  function voice(entry,who,duration,subdued=false,ending=null,delay=0){
   duck(duration)
@@ -327,6 +343,6 @@ G.recordings=function(ac,bus,speechBus=bus){
   duckUntil=0;fx.gain.cancelScheduledValues(ac.currentTime);fx.gain.setTargetAtTime(1,ac.currentTime,.02)
  }
  const material=(key,index)=>assets.get(effects[key]?.[index])?.buffer
- return {prepare,voice,warm,warmEffects,effect,fieldRadio,handset,fuel,stop,mix,power,distance,directMix,title,material}
+ return {detail,prepare,voice,warm,warmEffects,effect,fieldRadio,handset,struggle,fuel,stop,mix,power,distance,directMix,title,material}
 }
 })(window.Nightfall ||= {})

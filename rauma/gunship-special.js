@@ -163,7 +163,8 @@ function special(game,run){
  }
  const ready=()=>shelters.reduce((n,h)=>n+Number(h.left>0),0)
  const left=()=>nests.reduce((n,c)=>n+(c.hp>0),0)
- const required=d.hold||1,minAlive=d.id==='M01'?8:1
+ const required=d.hold||1,minAlive=d.minAlive||1
+ const needsCover=()=>d.coverRequired&&!(stats.hits>0)
  function baseAt(x,y){
   game.base.set(x,y,env.ground(x,y))
  }
@@ -378,9 +379,9 @@ function special(game,run){
    }
   }
  }
- function success(){return !column?.failed&&!column?.waiting&&stats.people>=minAlive&&ready()>=required&&(!road||shelters[0].left>0&&finished)&&!left()}
+ function success(){return !needsCover()&&!column?.failed&&!column?.waiting&&stats.people>=minAlive&&ready()>=required&&(!road||shelters[0].left>0&&finished)&&!left()}
  function failure(){
-  if(minAlive>1&&stats.people<minAlive)return 'Too few library survivors'
+  if(minAlive>1&&stats.people<minAlive)return 'Too few shelter survivors'
   if(column?.failed)return 'Tern lost on the ground'
   if(road&&!shelters[0].left)return vehicles.bus?'Bus six lost':'Supply van lost'
   if(road&&!finished)return 'Delivery missed'
@@ -391,10 +392,12 @@ function special(game,run){
    const lane=G.orders.phase(site.order,stats.assignment.step)
    return lane.move?'Pickup missed':d.post?'Relief lost':'Team cut off'
   }
+  if(needsCover())return 'No covering fire'
   return 'No response from the shelter'
  }
  function label(){
-  if(minAlive>1)return 'Library   /   Keep at least '+minAlive+' alive'
+  if(minAlive>1)return 'Keep '+minAlive+' in shelter'+(needsCover()?'   /   Land a hit':'')
+  if(needsCover())return 'Cover the defenders   /   Land a hit'
   if(column?.state.raid)return column.label()
   if(road)return 'Escort   /   '+round(max(0,path.span-dist-13.7))+' m   ·   '+(speed<2&&age>4?'Slowing':'To drop point')
   if(nest)return 'Nests   '+stats.nests+' / 3   ·   '+(left()?'Fire on marked galleries':'Hold the tower')
@@ -406,7 +409,7 @@ function special(game,run){
  }
  return {begin,tick,convoy:road,pursuit,hit,success,failure,label,forecast,echoes,markers,chart,nests,
   get vehicles(){return vehicles},get ship(){return art?.vessel},get progress(){return path?dist/(path.span-13.7):0},
-  get column(){return column},get failed(){return !!column?.failed||stats.people<minAlive||(road&&!shelters[0].left)||ready()<required},get waiting(){return !!left()||!!column?.waiting},
+  get needsCover(){return needsCover()},get column(){return column},get failed(){return !!column?.failed||stats.people<minAlive||(road&&!shelters[0].left)||ready()<required},get waiting(){return !!left()||!!column?.waiting},
   get delivered(){return finished},intercept:(ray,hit)=>art?.intercept(ray,hit)||hit,
   dispose(){column?.dispose();art?.dispose()}}
 }

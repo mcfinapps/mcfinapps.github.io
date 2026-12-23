@@ -6,6 +6,19 @@ const T=THREE,V=T.Vector3
 const {clamp,smoothstep}=T.MathUtils
 const next=seed=>()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
 const rounded=v=>v.toArray().map(n=>Math.round(n*100)/100)
+// Estimate the volume that actually falls. Broad roofs break one bay at a time.
+function collapseVolume(box,zone){
+ const a=box.min,b=box.max
+ if(box.isEmpty()||b.z<=a.z)return 0
+ let area=(b.x-a.x)*(b.y-a.y)
+ if(zone){
+  const [x,y,r]=zone
+  const dx=Math.min(b.x,x+r)-Math.max(a.x,x-r)
+  const dy=Math.min(b.y,y+r)-Math.max(a.y,y-r)
+  area=Math.min(Math.PI*r*r,Math.max(0,dx)*Math.max(0,dy))
+ }
+ return area*(b.z-a.z)
+}
 const journalName='rauma-nightfall-damage-v1'
 // Small incremental writes, independent of streamed tile lifetimes.
 function journal(){
@@ -603,6 +616,34 @@ G.destruction=function(env){
  // Sample a few metres of the snow-free district colour only on a
  // heavy ground impact. A football pitch should throw soil, not slabs.
  const probe=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
+ // Index nearby paved road segments once. Avoid a canvas readback
+ // for every rotary round, and keep unpaved trails sounding like soil.
+ let paved
+ function roadAt(x,y){
+  const cell=(x,y)=>(x>>5)*65536+(y>>5)
+  if(!paved){
+   paved=new Map()
+   for(const [tag,line] of env.chart?.().roads||[]){
+    if(!tag.highway||/gravel|dirt|ground|unpaved|sand|grass/.test(tag.surface)||/^(path|track|steps)$/.test(tag.highway))continue
+    const r=/primary|secondary|trunk/.test(tag.highway)?5.2:/foot|cycle/.test(tag.highway)?1.6:3.3
+    for(let i=1;i<line.length;i++){
+     const [a,b]=line[i-1],[u,v]=line[i],dx=u-a,dy=v-b
+     const seg={a,b,dx,dy,r2:r*r,len:dx*dx+dy*dy||1}
+     for(let j=Math.floor((Math.min(a,u)-r)/32);j<=Math.floor((Math.max(a,u)+r)/32);j++)
+      for(let k=Math.floor((Math.min(b,v)-r)/32);k<=Math.floor((Math.max(b,v)+r)/32);k++){
+       const key=j*65536+k
+       if(!paved.has(key))paved.set(key,[])
+       paved.get(key).push(seg)
+      }
+    }
+   }
+  }
+  for(const {a,b,dx,dy,r2,len} of paved.get(cell(Math.floor(x),Math.floor(y)))||[]){
+   const t=clamp(((x-a)*dx+(y-b)*dy)/len,0,1)
+   if((x-a-t*dx)**2+(y-b-t*dy)**2<=r2)return true
+  }
+  return false
+ }
  function isTurf(x,y){
   const land=env.chart?.().land
   if(!land||!probe)return false
@@ -1034,6 +1075,17 @@ G.destruction=function(env){
    mark.depth=(thermal?(mark.heavy?1.52:.49):mark.heavy?4.65:1.55)*power;mark.n=[0,0,1]
    mark.earth=isTurf(p.x,p.y)
   }
+  const fragments=[]
+  let collapseSize=0,partialSize=0
+  function eject(name,b,fabric,fall,zone){
+   const volume=collapseVolume(b,zone)
+   if(fall)collapseSize=Math.max(collapseSize,volume)
+   else partialSize=Math.max(partialSize,volume)
+   if(name!==id&&!fall)return
+   const origin=b.clampPoint(p,new V())
+   if(name!==id)origin.z=b.max.z
+   fragments.push({origin,fabric,fall,direct:name===id})
+  }
   let destroyed=false,section=0,localLoss=0
   if(!last){
    records.put(mark);indexMark(mark)
@@ -1080,6 +1132,7 @@ G.destruction=function(env){
     const q=sectionDamage(name,parts,old,p,base,weapon,[.023,.34,1][weapon]*power*f,!last&&name===id?mark:null)
     if(q){
      records.put(q)
+     eject(name,b,q.fabric||G.fracture.material(name,b),q.localLoss===1,q.zones[q.contact])
      if(q.localLoss>=1||effect>.055)burns.push({id:name+'-'+q.contact,p:rounded(p),r:q.localLoss>=1?4.6:1.75,life:q.localLoss>=1?17:5,base,fall:q.localLoss>=1})
     }else if(!last&&!moving.has(name)&&name===id)for(const a of parts)addMark(a,mark)
     if(name===id){localLoss=q?.localLoss??1;section=q?.localLoss===1?2:1}
@@ -1100,13 +1153,14 @@ G.destruction=function(env){
     burns.push({id:name,p:rounded(c),r:loss>=1?(wood?3.5:4.6):1.47+loss*1.7,
      life:loss>=1?(wood?35:13):4+loss*4.5,base:state.base,fall:loss>=1})
    }
+   eject(name,b,state.fabric,loss>=1)
    breakWall(name,parts,old,state,weapon,name===id&&!last?mark:null)
    records.put(state)
    if(loss>=1)destroyed=true
   }
   if(touched.size&&weapon>0)renderer.shadowMap.needsUpdate=true
   const direct=id&&records.rows.get('b'+id)
-  return {destroyed,section,loss:section?localLoss:direct?.loss||0,base:direct?.base,burns,
+  return {destroyed,fragments,collapseSize,partialSize,section,loss:section?localLoss:direct?.loss||0,base:direct?.base,burns,
    surface:thermal?fireSurface(burns):null}
  }
  function strike(sh,hit,weapon,p,direct,harm){
@@ -1135,12 +1189,13 @@ G.destruction=function(env){
    const active=sectionDamage(id,parts,prior,p,sh.z,weapon,harm,contact)
    entry.state=active||prior
    if(!historical&&active)records.put(active)
-   return
+   return collapseVolume(box,active?.zones[active.contact])
   }
   entry.state=state
   breakWall(id,parts,prior,state,weapon,contact)
   if(!historical&&loss>(records.rows.get(state.key)?.loss||0))records.put(state)
   if(weapon>0)renderer.shadowMap.needsUpdate=true
+  return collapseVolume(box)
  }
  function step(dt,fx,paths){
   for(const [id,m] of moving){
@@ -1177,6 +1232,6 @@ G.destruction=function(env){
  function sever(mesh){
   for(const c of chunks)if(c.mesh===mesh)for(const part of c.parts||[])part.patch?.clear()
  }
- return {structuralState,get skylineVersion(){return records.version+protectionEpoch},banks,tanks,track,cast,cover,screened,streetWalls,openings,roofAt,roofline,damage,sever,repair,ready,step,wet,records,prepare,floor,protect,strike}
+ return {roadAt,structuralState,get skylineVersion(){return records.version+protectionEpoch},banks,tanks,track,cast,cover,screened,streetWalls,openings,roofAt,roofline,damage,sever,repair,ready,step,wet,records,prepare,floor,protect,strike}
 }
 })(window.Nightfall ||= {})

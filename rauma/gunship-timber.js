@@ -45,18 +45,18 @@ G.timber=function(game,groves){
   }
   if(patches.size)invalidate()
  })
- function startFire(s,x,y,h,bias){
+ function startFire(s,x,y,h,bias,heavy){
   if(fires.has(s)||s.char>.93)return
-  s.x=x;s.y=y;s.h=h
+  s.x=x;s.y=y;s.h=h;s.heavy=heavy
   s.ignition=clock+bias*.41
   s.next=s.ignition
   s.until=s.ignition+min(21,5+h*.53+5*bias)
   s.soot=.97;s.bare=1
   fires.add(s)
  }
- function strike(p,r,force,heat,wave,cover){
+ function strike(p,r,force,heat,wave,cover,heavy=false){
   const dirty=new Set()
-  let walls
+  let walls,trunk=false
   origin.copy(p);origin.z+=.88
   groves.visit(p.x,p.y,r,(id,a,k,d)=>{
    const x=a[k],y=a[k+1],h=a[k+3],z=a[k+2]
@@ -83,6 +83,7 @@ G.timber=function(game,groves){
     patch.trees.set(at,s)
     if(patch.source===a)patch.slots[k/12]=s
    }
+   if(d<1.15&&!s.rest)trunk=true
    s.base=world.floor(x,y)
    s.loss=min(1,s.loss+impulse)
    const shattered=!wave&&impulse>2.65
@@ -103,12 +104,13 @@ G.timber=function(game,groves){
    if(!fires.has(s)){
     s.char=s.soot=max(s.soot,min(wave?.12:.87,impulse*(wave?.035:.28)))
     s.strip=s.bare=max(s.bare,shattered?1:min(.86,(s.rest?.56:.4)*s.loss+.09*impulse))
-    if(ignite||!wave&&impulse>2.26&&bias>.44)startFire(s,x,y,h,bias)
+    if(ignite||!wave&&impulse>2.26&&bias>.44)startFire(s,x,y,h,bias,heavy)
    }
    dirty.add(id)
   })
   for(const id of dirty)save(id)
   if(dirty.size)invalidate()
+  return trunk
  }
  function blast(hit,i,w){
   if(hit.water||hit.air)return
@@ -116,7 +118,7 @@ G.timber=function(game,groves){
   // Several rotary hits splinter a trunk. Concussion fells a wider
   // stand and incendiaries go up the crown without a large impulse.
   const force=fire?.48:wave?2.45:i===2?3.9:i===1?2.85:.47
-  strike(hit.p,w.radius,force,fire,wave)
+  return strike(hit.p,w.radius,force,fire,wave,null,i===2)
  }
  function fuel(p,r,covered){strike(p,r,1.72,true,false,covered)}
  function step(dt){
@@ -142,6 +144,14 @@ G.timber=function(game,groves){
    }
    const close=(s.x-game.focus.x)**2+(s.y-game.focus.y)**2<=700**2
    if(close&&s.ignition<=clock)audible=true
+   // Follow the tree as it tips. Keep the reflected light at ground level.
+   let bed=s.heavy&&close&&clock>=s.ignition&&fx.firebed
+   if(bed){
+    const len=s.h*s.length*sin(s.lean),dx=cos(s.angle),dy=sin(s.angle)
+    const heat=min(1,(clock-s.ignition)*3,(s.until-clock)*.39)
+    spark.set(s.x+.48*len*dx,s.y+.48*len*dy,s.base+.23)
+    bed=bed(spark,min(2.4,.85+s.h*.082),s.angle,len*.36,heat)!==false
+   }
    if(s.next>clock)continue
    const age=clock-s.ignition
    const burn=min(1,age/(s.until-s.ignition)*2.1)
@@ -157,7 +167,7 @@ G.timber=function(game,groves){
    spark.set(s.x+cos(s.angle)*tip+.94*(u-.5),s.y+sin(s.angle)*tip+(Math.random()-.5),s.base+max(.17,d*cos(s.lean)))
    const glow=min(1,(s.until-clock)*.39)
    const size=min(2.27,.64+s.h*.088)*(.75+u*.6)
-   fx.emit(25,spark,.7,.38,2.4+u*1.9,size,.71+u*.48,1.1,1.36*glow)
+   if(!bed)fx.emit(25,spark,.7,.38,2.4+u*1.9,size,.71+u*.48,1.1,1.36*glow)
    if(u>.46)fx.emit(0,spark,1.56,1.12,2+u*1.8,size*1.11,2.96,0,.54*glow)
    if(u<.27)fx.emit(2,spark,.93,1.26,4+u*7,.081,.87,4,1.32*glow)
    s.next=clock+.09+u*.11

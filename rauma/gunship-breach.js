@@ -109,7 +109,7 @@ const start=1611,lines=[
  ["Leena","No! Get away from him!"], // 1714
  ["Veera","Did it bite me? No, no, no!"], // 1715
  ["Eero","Is that a bite? Oh, God."], // 1716
- ["Jari","It bit me. It bit me!"], // 1717
+ ["Jari","It bit me… it bit me…"], // 1717
  ["Leena","Let me see your hand!"], // 1718
  ["Veera","Help! Please!"], // 1719
  ["Eero","Aah! Get back!"], // 1720
@@ -193,8 +193,8 @@ const start=1611,lines=[
  ["Veera","I can't stop shaking."], // 1798
  ["Jari","Quiet. I'm listening."], // 1799
  ["Veera","Aaaah!"], // 1800
- ["Eero","Nngh! Ah!"], // 1801
- ["Jari","Ah! Ahh!"], // 1802
+ ["Eero","Aaargh!"], // 1801
+ ["Jari","Ah! Aaargh!"], // 1802
  ["Leena","Aah!"], // 1803
  ["Veera","Noooo!"], // 1804
  ["Eero","Oh, God!"], // 1805
@@ -212,7 +212,8 @@ const scenes={
  plated:[[1681,1682],[1683,1684],[1685,1686],[1687,1688],[1689],[1690]],
  giant:[[1691,1692],[1693,1694],[1695,1696],[1697,1698],[1699],[1700]],
  leaper:[[1701,1702],[1703,1704],[1705,1706],[1707,1708],[1709],[1710]],
- panic:[[1711],[1712],[1713],[1714],[1715],[1716],[1717],[1718],[1719],[1720],[1721],[1722],[1723],[1724],[1725],[1726]],
+ bite:[[1717]],
+ panic:[[1711],[1712],[1713],[1714],[1715],[1716],[1718],[1719],[1720],[1721],[1722],[1723],[1724],[1725],[1726]],
  inside:[[1727,1728],[1729,1730],[1731,1732],[1733,1734],[1735,1736],[1737,1738],[1739,1740],[1741,1742]],
  ward:[[1743,1744],[1745,1746],[1747,1748],[1749,1750]],
  convoy:[[1751,1752],[1753,1754],[1755,1756],[1757,1758],[1759],[1760]],
@@ -228,13 +229,13 @@ const scenes={
 const types=["walker","runner","jumper","swarm","brute","volatile","crawler","plated","giant","leaper"]
 const actor=id=>lines[id-start][0]
 function create(game,take){
- let next=-1,recover=null,last=-1,cycled=0,rank=0
+ let bitten=false,next=-1,recover=null,last=-1,cycled=0,rank=0
  const pick=key=>{
   const pool=scenes[key]
   const head=take('shelter.'+key,pool.map(scene=>scene[0]))
   return pool.find(scene=>scene[0]===head)
  }
- function reset(){next=last=-1;recover=null;cycled=rank=0}
+ function reset(){bitten=false;next=last=-1;recover=null;cycled=rank=0}
  function plan(sh,type,outcome,free){
   const t=game.t,held=outcome==='brace',ward=outcome==='ward'
   const lost=!sh.left&&!held&&!ward,van=!!game.campaign?.run?.scene?.convoy
@@ -254,6 +255,11 @@ function create(game,take){
   else if(thin)key='critical'
   else{
    const i=cycled++%6
+   if(i===2&&!bitten&&type!==5&&Math.random()<.28){
+    // Leave room for recognition, a single report and an abrupt cutoff.
+    bitten=true;last=t;rank=severity;next=t+5.4;recover=null
+    return {ids:pick('bite'),key:'bite',sh,age:0,shots:[],bite:true}
+   }
    if(i===2)key='inside'
    else if(i===4)key='panic'
    else key=types[type]
@@ -267,11 +273,11 @@ function create(game,take){
    ids=[pick(location)[0],...ids]
   }
   const action=!held&&!ward
-  const count=held?0:ward?1:type===3||type===7?4:type===8?1:2+Math.floor(Math.random()*2)
+  const count=held?0:ward?1:lost||thin||type===3||type===7?4:3
   const shots=[]
-  for(let i=0,at=.08+Math.random()*.1;i<count;i++){
+  for(let i=0,at=.035+Math.random()*.06;i<count;i++){
    shots.push(at)
-   at+=.145+Math.random()*.139+(i===1?.26:0)
+   at+=.105+Math.random()*.09+(i===1?.19:0)
   }
   // An involuntary cry can be heard behind the microphone. Never
   // make the same person speak two lines over themselves.
@@ -284,7 +290,8 @@ function create(game,take){
   }
   last=t;rank=severity;next=t+(held?3.4:lost?3.15:4.7)+Math.random()*.7
   recover=action&&!thin&&!van&&Math.random()<.27?{at:t+5.8+Math.random()*1.7,sh}:null
-  return {ids,sh,key,lost,shots,shock,age:0,under:.27+Math.random()*.34}
+  return {ids,sh,key,lost,shots,shock,age:0,under:.15+Math.random()*.27,
+   struggle:action&&!van,overlap:action?.29+Math.random()*.12:.118}
  }
  function after(){
   if(!recover||game.t<recover.at)return

@@ -65,6 +65,22 @@ G.radio=function(game){
   guide.introduced(m)
   lesson=null
  }
+ // Reuse only the final command from Bravo Two's one o'clock call.
+ const focus=lines.length,offset=.96
+ if(lines[369]){
+  lines[focus]=lines[369].slice()
+  lines[focus][1]='Focus fire!'
+  lines[focus][2]-=Math.round(rate*offset)
+ }
+ let bombAt=0
+ function bomb(m,sh){
+  if(mic?.bite||!shelter||!lines[1665]||!lines[focus]||game.t<bombAt||important>0||dispatch||mic||crew||game.swarm.ending)return false
+  enqueue([1665,focus],'bomb',true,true)
+  for(const q of queue)q.threat=m
+  bombAt=game.t+14
+  game.notice('Volatile approaching '+sh.name+'  /  Focus fire!',2.6)
+  return true
+ }
  function volatile(m){
   // This line describes the detonation itself, rather than a live target.
   if(lesson?.type!==5||lesson.seen!==m||game.t-lesson.at>.53||game.swarm.ending)return
@@ -185,7 +201,7 @@ G.radio=function(game){
   }
  }
  function reset(){
-  lesson=null;postCall=null;fieldAt=0;fieldTimes.clear();orbitChat=outsideSince=0
+  bombAt=0;lesson=null;postCall=null;fieldAt=0;fieldTimes.clear();orbitChat=outsideSince=0
   drama?.reset()
   lastVoice=-1;guide.reset();silence();queue.length=0;dispatch=clip=crew=null;loader=-1
   opticalAck=weatherCall=false;transitTime=scenicIn=iceGate=0
@@ -222,8 +238,9 @@ G.radio=function(game){
    if(second&&(!G.canTrack(game)||!G.visibleContact(msg.contact)||game.swarm.ending||
     !game.swarm.mobs.includes(msg.contact)||game.swarm.incomingBlast?.(msg.contact)))return
    if(who<2&&!joining)sound.squelch?.(true)
-   msg.audio=sound.voice(entry,who,duration,subdued,part,part?size/rate-.118:0)
-   msg.left=duration
+   msg.audio=sound.voice(id===focus?{...entry,offset}:entry,who,duration,subdued,part,part?size/rate-.118:0)
+   msg.left=scene?.bite?scene.end:duration
+   if(scene?.bite)scene.age=0
   }
   if(ready(entry)&&(!second||ready(part)))begin()
   else if(entry)(second?Promise.all([entry.pending,part?.pending]):entry.pending)?.then(()=>{
@@ -237,13 +254,14 @@ G.radio=function(game){
   call(['reload25','reload40','reload120'][i])
  }
  function loaded(){
-  if(game.swarm?.ending)return
+  if(game.swarm?.ending||mic?.bite)return
   stop(crew)
   crew=play(loader<0?take('loaded',pairs.loaded):loader,false,clip?.urgent||clip?.keep||queue[0]?.urgent)
   loader=-1
   if(clip&&!clip.urgent&&!clip.keep)clip.audio?.duck?.(crew.duration)
  }
  function enqueue(ids,key,priority=false,urgent=false){
+  if(mic?.bite&&priority&&!['lost','overrun','direct','openMic'].includes(key))priority=false
   if(priority){
    if(urgent)dispatch=null
    cut()
@@ -256,6 +274,12 @@ G.radio=function(game){
  function transmit(plan,urgent){
   enqueue(plan.ids,'openMic',urgent,urgent)
   mic=plan;mic.fire=[]
+  if(plan.bite){
+   stop(crew);crew=null
+   plan.report=lines[plan.ids[0]][2]/rate+.22
+   plan.end=plan.report+.36
+   warm(plan.ids[0])
+  }
   if(plan.shock)warm(plan.shock)
   for(let i=0;i<plan.ids.length;i++){
    const q=queue[queue.length-plan.ids.length+i]
@@ -263,6 +287,7 @@ G.radio=function(game){
   }
   if(urgent){
    important=tail+plan.ids.reduce((sum,id)=>sum+lines[id][2]/rate-.105,.15)
+   if(plan.bite)important=tail+plan.end
    quiet=Math.max(quiet,important+2.55);cool=Math.max(cool,important+1.5)
   }
  }
@@ -270,6 +295,7 @@ G.radio=function(game){
  // through the same door must not also trigger the generic breach call.
  function incident(sh,type,outcome='hit'){
   if(!drama||!shelter.types[type])return false
+  if(mic?.bite&&sh.left)return true
   if(alert>0&&(clip?.urgent||queue[0]?.urgent))return true
   const plan=drama.plan(sh,type,outcome,available())
   if(plan)transmit(plan,true)
@@ -284,7 +310,12 @@ G.radio=function(game){
    return
   }
   if(clip?.mic!==mic)return
+  if(!mic.age&&mic.struggle)mic.fire.push(game.sound.breachRoom?.())
   mic.age+=dt
+  if(mic.bite&&!mic.fired&&mic.age>=mic.report){
+   mic.fired=true
+   mic.fire.push(game.sound.breachShot?.(true))
+  }
   while(mic.shots.length&&mic.age>=mic.shots[0]){
    mic.shots.shift()
    mic.fire.push(game.sound.breachShot?.())
@@ -409,6 +440,7 @@ G.radio=function(game){
   cool=w===1?10:4.8
  }
  function call(key,priority=false,count=0){
+  if(mic?.bite&&!['lost','overrun','direct'].includes(key))return false
   if(!pairs[key]||key==='loaded')return false
   if(game.practice&&(key!=='outstanding'||!available()||cool>0||game.patrol?.paging||
    lastVoice>=0&&game.t-lastVoice<8))return false
@@ -607,9 +639,10 @@ G.radio=function(game){
   room(dt)
   const linked=!!mic&&clip?.mic===mic&&queue[0]?.mic===mic
   const cutOff=!!mic&&mic.lost&&!linked&&clip?.mic===mic
-  // The processed takes have ~170 ms of trailing room tone. Join
-  // replies within that tail. A fallen post cuts to carrier mid-breath.
-  if(clip&&(clip.left-=dt)<=(linked?.118:cutOff?.233:0)){
+  // Let the next civilian interrupt. Keep the first voice cancellable
+  // until the channel closes, including during a check-fire override.
+  if(clip&&(clip.left-=dt)<=(linked?Math.min(mic.overlap,.4*clip.duration):cutOff?.233:0)){
+   if(linked)mic.fire.push(clip.audio)
    if(cutOff)stop(clip)
    if(cutOff||(!linked&&clip.audio&&clip.station!=='Intercom'))game.sound.squelch?.(false)
    if(!linked&&mic&&clip.mic===mic)cut()
@@ -622,11 +655,15 @@ G.radio=function(game){
   }
   if(!clip&&tail<=0&&queue.length&&(!crew||queue[0].urgent)){
    const q=queue.shift()
+   if(q.threat&&(q.threat.gone||q.threat.sinking||q.threat.hp<=0)){
+    queue.length=0;important=0;return
+   }
    if(q.key==='manifest'&&q.id===cast.get('M10B')&&game.stats.giants>0)return
    if((q.key==='weather'||q.key==='optics')&&game.swarm?.hunt?.searching)return
    if(q.key==='optics'&&!game.air?.thermal())return
    if(q.key==='weather'&&q.id===39&&game.air?.thermal())return
    clip=play(q.id,q.urgent,false,q.mic,q.joining);clip.key=q.key
+   if(q.mic?.bite){clip.left=q.mic.end;clip.text='It bit me… it bit me…'}
   }
   if(lesson&&(game.site?.story?.id!==lesson.id||game.swarm.ending||lesson.type!==5&&lesson.seen&&
     (lesson.seen.gone||lesson.seen.sinking||lesson.seen.hp<=0||game.t-lesson.at>4.5)))lesson=null
@@ -634,7 +671,7 @@ G.radio=function(game){
   freeChat()
   if(postCall)localReport()
  }
- return {guide,story,field,sighting,volatile,get watching(){return lesson?.type},incident,arrive,request,support,distress,reset,transit,optics,visibility,wave,tick,call,loaded,reloading:loading,get remaining(){return Math.max(0,important)},
+ return {guide,story,field,sighting,bomb,volatile,get watching(){return lesson?.type},incident,arrive,request,support,distress,reset,transit,optics,visibility,wave,tick,call,loaded,reloading:loading,get remaining(){return Math.max(0,important)},
   get current(){return clip?.urgent||clip?.keep?clip:crew||clip},
   get loader(){return clip?.keep?crew:null},silence}
 }

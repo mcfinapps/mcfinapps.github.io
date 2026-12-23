@@ -27,7 +27,7 @@ function descriptor(m){
 function split(b,animated){
  const {mesh,cut,gap}=b,src=mesh.geometry,attrs=src.attributes,index=src.index?.array
  const keys=Object.keys(attrs),size=keys.reduce((s,k)=>s+attrs[k].itemSize,0)
- const out=[[],[]],pt=new V()
+ const out=[[],[],[]],pt=new V()
  const at=i=>{
   const j=index?index[i]:i
   pt.fromBufferAttribute(attrs.position,j)
@@ -65,7 +65,10 @@ function split(b,animated){
   if(poles?.length&&j===poles[0][0]){j=poles.at(-1)[1]-3;continue}
   const tri=[at(j),at(j+1),at(j+2)]
   add(0,clip(tri,-gap,-1));add(0,clip(tri,gap,1))
-  if(animated)add(1,clip(clip(tri,-gap,1),gap,-1))
+  if(animated){
+   const middle=clip(clip(tri,-gap,1),gap,-1)
+   add(1,clip(middle,0,-1));add(2,clip(middle,0,1))
+  }
  }
  const pieces=[]
  for(let i=0;i<out.length;i++){
@@ -92,7 +95,7 @@ function split(b,animated){
   const m=new T.Mesh(g,mesh.material)
   m.castShadow=mesh.castShadow;m.receiveShadow=true;m.name='Fractured span'
   if(i){
-   const pivot=new V().fromArray(b.center).addScaledVector(new V(b.cos,b.sin,0),cut)
+   const pivot=new V().fromArray(b.center).addScaledVector(new V(b.cos,b.sin,0),cut+(i===1?-1:1)*gap)
    g.translate(-pivot.x,-pivot.y,-pivot.z)
    m.position.copy(pivot);m.userData.start=pivot
   }else m.userData.brokenDeck=true
@@ -154,17 +157,18 @@ G.spans=function(game){
   if(!hit.bridge||!i)return
   const b=registry.get(hit.bridge)
   if(!b||b.broken)return
-  // Even the starter heavy shell breaks a light timber crossing.
-  const load=b.wood&&i===2&&wpn?.round==='plain'?1:wpn?.damage??1
-  const delta=load*(i===2?1/b.rounds:b.wood?1/3:1/(b.rounds*5))
+  // Three starter cannon hits, two HE/VHE hits, or one heavy hit.
+  const power=wpn?.damage??1
+  const delta=b.wood?(i===2?1:power*.5):power/(b.rounds*(i===2?1:5))
   b.loss=Math.min(1,b.loss+delta+1e-6)
   const limit=b.L*.26,cut=clamp(projection(b,hit.p),-limit,limit),gap=Math.min(14,b.L*.225)
   const state={key:'s'+b.id,loss:b.loss,cut,gap}
   world.records.put(state)
+  fx.scatter(game,hit.p,b.wood?'wood':'concrete',i,b.loss>=1,b.angle)
   if(b.loss<1)return b
   breakApart(b,state,true)
   game.stats.bridges++
-  game.groundSound(hit.p,'fracture',b.wood?'bridge_wood':'bridge_heavy',game.pan(hit.p))
+  game.groundSound(hit.p,'fracture',b.wood?'bridge_wood':'bridge_heavy',game.pan(hit.p),true)
   game.swarm.radio.call('bridge')
   const p=hit.p.clone()
   for(let j=0;j<22;j++){
@@ -175,16 +179,22 @@ G.spans=function(game){
  }
  function step(dt){
   for(const b of moving){
-   const m=b.pieces[1]
-   if(!m){moving.delete(b);continue}
    b.age+=dt
-   const c=m.userData.start
-   m.position.z=c.z-8*b.age*b.age
-   m.rotation.x=b.age*(.35*b.sin+.06);m.rotation.y=b.age*(-.35*b.cos+.11)
-   if(b.age>=1.14){
-    m.removeFromParent();m.geometry.dispose();b.pieces.length=1;moving.delete(b)
+   const c=new V().fromArray(b.center).addScaledVector(new V(b.cos,b.sin,0),b.cut)
+   // Each half rotates about its surviving bank before the connection tears.
+   for(let j=1;j<=2;j++){
+    const m=b.pieces[j]
+    if(!m)continue
+    const side=j===1?1:-1,t=max(0,b.age-(j===1?0:.075))
+    const turn=side*min(1.37,7*t*t/max(1,b.gap)**.5)
+    m.quaternion.setFromAxisAngle(new V(-b.sin,b.cos,0),turn)
+    m.position.z=m.userData.start.z-9*max(0,t-.24)**2
+   }
+   if(b.age>=1.55){
+    for(const m of b.pieces.splice(1))if(m){m.removeFromParent();m.geometry.dispose()}
+    moving.delete(b)
     env.renderer.shadowMap.needsUpdate=true
-   }else if(!b.splash&&b.age>=.46){
+   }else if(!b.splash&&c.z-b.gap*sin(min(1.37,7*b.age*b.age/max(1,b.gap)**.5))-9*max(0,b.age-.24)**2<=game.ice.surface(c.x,c.y)){
     b.splash=true
     const p=c.clone();p.z=game.ice.surface(c.x,c.y)
     if(world.wet(c.x,c.y)){
@@ -198,6 +208,6 @@ G.spans=function(game){
   moving.clear()
   for(const b of registry.values())if(b.loss){restore(b);b.splash=false}
  }
- return {get all(){return Array.from(registry.values())},track,impact,step,repair}
+ return {material:id=>registry.get(id)?.wood?'wood':'road',get all(){return Array.from(registry.values())},track,impact,step,repair}
 }
 })(window.Nightfall ||= {})

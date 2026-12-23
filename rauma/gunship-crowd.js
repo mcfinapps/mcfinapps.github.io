@@ -16,35 +16,51 @@ const ties=[
  [0,9],[0,12],[9,12],[9,10],[10,11],[12,13],[13,14],
  [0,3],[0,6],[3,12],[6,9],[9,1],[12,1],[2,3],[2,6]
 ]
-const vertex=`
-attribute vec4 startPoint,endPoint,paint;
-uniform float mode;
-uniform vec4 flashes[4];
-varying vec3 tint;
-varying float thermal;
-void main(){
- vec3 a=startPoint.xyz,b=endPoint.xyz;
+// Both optics paths reconstruct the very same articulated cylinders.
+const pose=` vec3 a=startPoint.xyz,b=endPoint.xyz;
  vec3 axis=normalize(b-a+vec3(.00001));
  vec3 u=normalize(cross(axis,abs(axis.z)>.94?vec3(0.,1.,0.):vec3(0.,0.,1.)));
  vec3 v=cross(axis,u);
  vec3 p=mix(a,b,position.z);
  p+=(u*position.x+v*position.y)*mix(startPoint.w,endPoint.w,position.z);
  vec3 n=normal.x*u+normal.y*v+normal.z*axis;
+`
+const vertex=`
+attribute vec4 startPoint,endPoint,paint;
+uniform float mode;
+varying vec3 tint;
+varying float thermal;
+void main(){
+ ${pose}
  float light=.6+.61*max(0.,dot(n,normalize(vec3(.39,-.55,.76))));
  thermal=mode>.5&&mode<2.5?min(1.,paint.w*(.53+.395*light)):0.;
- vec3 col=paint.rgb;
- if(mode<.5){
-  for(int i=0;i<4;i++){
-   vec3 d=flashes[i].xyz-p;
-   light+=min(4.,flashes[i].w*110./(7.+dot(d,d)));
-  }
-  tint=col*light;
- }else{
-  float glow=paint.w*(thermal>0.?.10+.19*light:.76+.22*light);
-  tint=mix(vec3(.014,.019,.022),vec3(glow),min(1.,paint.w*2.7));
- }
+ float glow=paint.w*(thermal>0.?.10+.19*light:.76+.22*light);
+ tint=mix(vec3(.014,.019,.022),vec3(glow),min(1.,paint.w*2.7));
  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`
+function daylight(env){
+ const mat=new T.MeshLambertMaterial()
+ mat.customProgramCacheKey=()=> 'nightfall-crowd'
+ mat.onBeforeCompile=s=>{
+  s.uniforms.flashes=env.impactLights
+  s.vertexShader=`attribute vec4 startPoint,endPoint,paint;
+   uniform vec4 flashes[4];
+   varying vec4 cloth;
+  `+s.vertexShader.replace('#include <beginnormal_vertex>',`
+   ${pose}
+   vec3 objectNormal=n;
+   cloth=vec4(paint.rgb,0.);
+   for(int i=0;i<4;i++){
+    vec3 d=flashes[i].xyz-p;
+    cloth.a+=min(4.,flashes[i].w*110./(7.+dot(d,d)));
+   }`).replace('#include <begin_vertex>','vec3 transformed=p;')
+  s.fragmentShader='varying vec4 cloth;\n'+s.fragmentShader
+   .replace('#include <color_fragment>','diffuseColor.rgb*=cloth.rgb;')
+   .replace('#include <emissivemap_fragment>','totalEmissiveRadiance+=cloth.rgb*cloth.a;')
+  env.patchShadow?.(s)
+ }
+ return mat
+}
 function batch(scene,base,limit,layout,opts){
  const geo=new T.InstancedBufferGeometry()
  geo.index=base.index
@@ -67,6 +83,8 @@ function batch(scene,base,limit,layout,opts){
 }
 const dyes=list=>list.map(hex=>new T.Color(hex))
 const plating=dyes([0x4b5662,0x646454,0x384554,0x63554a,0x797e82,0x363b3e])
+const lamp=new T.Color().setRGB(4,.01,.003)
+G.bombPulse=m=>!m.gone&&!m.sinking&&(m.age+m.id*.17)%.85<.28
 const tanks=dyes([0xffaf26,0xf79033,0xe99522,0xffbd4a])
 // The same eight colour families in three shades. Everyone in the
 // street draws from one wardrobe. Class is read from silhouette and gait.
@@ -80,13 +98,15 @@ const faces=dyes([0xb0a38b,0xbfb597,0x93806a,0x897462,0xb89c82,0x736055,0xc3b797
 const hair=dyes([0x382c29,0x6a4832,0x2b2627,0x8b6842,0xa09a8e,0xb59864,0x484441])
 const knit=dyes([0x352e39,0x704736,0x39435a,0x8a3d32,0x444f42,0x675e55])
 const heights=[1.24,1.15,1.32,1,1.86,1.4,1.2,1.39,3.04,1.29]
-G.crowd=function(game){
- const {scene,impactLights}=game.env
+G.crowd=function(game,onLanding){
+ const {scene}=game.env
  const cylinder=new T.CylinderGeometry(1,1,1,6,1,false)
  cylinder.rotateX(Math.PI/2);cylinder.translate(0,0,.5)
  const mode={value:0}
- const people=batch(scene,cylinder,count*17,['startPoint','endPoint','paint'],{vertexShader:vertex,uniforms:{mode,flashes:impactLights},
+ const people=batch(scene,cylinder,count*17,['startPoint','endPoint','paint'],{vertexShader:vertex,uniforms:{mode},
   fragmentShader:'varying vec3 tint;varying float thermal;void main(){gl_FragColor=vec4(tint,1.-thermal);}'})
+ const optics=people.mesh.material,natural=daylight(game.env)
+ people.mesh.receiveShadow=true
  const shadow=batch(scene,new T.PlaneGeometry(2,2),count,['footprint'],{
   vertexShader:`attribute vec4 footprint;varying vec2 q;
   void main(){q=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(footprint.xyz+vec3(q*vec2(.74,.507)*footprint.w,0.),1.);}`,
@@ -210,7 +230,7 @@ G.crowd=function(game){
     (.176+.041*scuff)*sign,.075+(fast?.37:.18-.119*scuff)*lift+.29*jump)
   }
  }
- function toss(m,center,force,lethal,air=false,landing=null){
+ function toss(m,center,force,lethal,air=false,landing=null,lift=0){
   if(!m.fall)pose(m)
   const bones=m.bones,prev=bones.slice(),lengths=new Float32Array(ties.length)
   let dx=m.p.x-center.x,dy=m.p.y-center.y
@@ -218,7 +238,7 @@ G.crowd=function(game){
   if(r<.2){dx=cos(m.face);dy=sin(m.face);r=1}
   dx/=r;dy/=r
   const spin=(random()>.5?1:-1)*(2.4+force*.23),twist=.26*force*(random()-.5)
-  const vx=force*dx+twist*dy,vy=force*dy-twist*dx,vz=.61*force+random()*force*.23
+  const vx=force*dx+twist*dy,vy=force*dy-twist*dx,vz=Math.max(lift,.61*force+random()*force*.23)
   for(let j=0;j<ties.length;j++){
    const a=3*ties[j][0],b=3*ties[j][1]
    lengths[j]=Math.hypot(bones[a]-bones[b],bones[a+1]-bones[b+1],bones[a+2]-bones[b+2])
@@ -242,10 +262,12 @@ G.crowd=function(game){
    }else if(m.vault?.rest)f.ground=m.p.z+.04
   }
   m.jump=0
-  if(lethal){
-   if(dead.length>=155)dead.shift()
-   dead.push(m)
-  }
+  if(lethal)retire(m)
+ }
+ function retire(m){
+  m.fall.dead=true
+  if(dead.length>=155)dead.shift()
+  dead.push(m)
  }
  function solve(m,nav){
   const q=m.bones,f=m.fall,v=f.prev
@@ -308,6 +330,11 @@ G.crowd=function(game){
     f.ground=(hit&&hit.p.z<=q[2]+.3?hit.p.z:ground(q[0],q[1]))+.11
    }
   }
+  // Measure the actual drop to first contact, before a bounce or recovery.
+  if(f.launch&&f.drop===undefined){
+   f.peak=Math.max(f.peak,q[2])
+   if(touches&&f.peak-q[2]>.5)f.drop=f.peak-q[2]
+  }
   f.rest=touches>4&&speed<.025?f.rest+step:0
   if(f.rest>.14&&!f.landing||f.age>3.9||f.stagger&&f.age>.72&&!f.air){f.still=true;f.landed=f.age}
  }
@@ -315,6 +342,7 @@ G.crowd=function(game){
   const f=m.fall
   f.age+=dt;f.t+=dt
   while(!f.still&&f.t>=step){f.t-=step;solve(m,nav)}
+  if(f.launch&&f.drop!==undefined)onLanding(m,f)
   if(!f.dead&&f.still){
    const blend=f.hold?smoothstep(f.age,f.hold-1.6,f.hold):f.stagger?smoothstep(f.age,.86,1.5):smoothstep(f.age-f.landed,.34,.97)
    m.p.z=f.ground-.11
@@ -371,7 +399,7 @@ G.crowd=function(game){
    bone(0,1,.235*m.waist,.32*m.shoulders,m.plate,-.06,.31)
    bone(2,2,.185,.165,m.helmet,.27,.39)
   }
-  if(type===5)bone(3,6,.22,.22,m.canister,.07,1.3)
+  if(type===5)bone(3,6,.22,.22,G.bombPulse(m)?lamp:m.canister,.07,1.3)
  }
  // Animated geometry uses absolute coordinates. Keep the two batches but
  // skip the bone uploads outside the sight, including during wide transfers.
@@ -384,17 +412,37 @@ G.crowd=function(game){
   bounds.radius=Math.max(4,m.scale*3.6)+(m.fall?Math.abs(p.z-m.fall.ground):Math.abs(m.lift||0))
   return frustum.intersectsSphere(bounds)
  }
+ let nextBeep=0,nextStep=0
  function render(dt,mobs,nav){
   game.env.woods?.update(game,mobs)
   mode.value=game.chase||game.route?.scenic?0:game.sensor
+  people.mesh.material=mode.value===0?natural:optics
   total=drawn=0
   const camera=game.env.camera,clipView=camera?.isPerspectiveCamera
   if(clipView)frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+  let walker=null,nearest=1
+  const listen=game.sound?.enabled&&!game.chase&&!game.airView?.active&&clipView
   for(const m of mobs){
    // Toss evaluates a fresh pose even for a contact behind a tree.
    // Movement, recovery, fire, hearing and radar still run off screen.
    if(m.inside||m.screened||clipView&&!inSight(m))continue
    paint(m)
+   if(listen&&m.type===5&&G.visibleContact(m)&&G.bombPulse(m)&&game.t>=nextBeep&&game.t>=(m.beepAt||0)){
+    m.beepAt=game.t+.68;nextBeep=game.t+.4
+    game.groundSound(m.p,'bombBeep',game.pan(m.p),clamp(4500/game.handling.distance(m.p),.4,1))
+   }
+   if(listen&&!m.fall&&!m.vault&&!m.wade&&!m.hidden&&!m.hideout&&!m.emerging&&m.type!==6){
+    const beat=Math.floor(m.stride/Math.PI),prev=m.lastBeat
+    m.lastBeat=beat
+    if(game.t>=nextStep&&beat===prev+1){
+     const d=m.p.distanceToSquared(game.focus)
+     if(d<nearest*10000){walker=m;nearest=d/10000}
+    }
+   }
+  }
+  if(walker){
+   nextStep=game.t+.21
+   game.groundSound(walker.p,'detail',game.site?.season==='Winter'?'snow':'step',game.pan(walker.p))
   }
   for(let j=dead.length-1;j>=0;j--){
    const m=dead[j]
@@ -404,7 +452,7 @@ G.crowd=function(game){
   }
   people.flush(total);shadow.flush(mode.value===0?drawn:0)
  }
- function clear(){game.env.woods?.reset();previous=penultimate=-1;dead.length=0;people.flush(0);shadow.flush(0)}
- return {attach,toss,step:stepBody,render,clear,dead,people:people.mesh,shadow:shadow.mesh}
+ function clear(){nextBeep=nextStep=0;game.env.woods?.reset();previous=penultimate=-1;dead.length=0;people.flush(0);shadow.flush(0)}
+ return {attach,toss,retire,step:stepBody,render,clear,dead,people:people.mesh,shadow:shadow.mesh}
 }
 })(window.Nightfall ||= {})

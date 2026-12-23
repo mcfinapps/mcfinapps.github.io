@@ -8,7 +8,7 @@ const black=0x182226,navy=0x193449,hull=0x214963,red=0x933423,oxide=0xad512d,
  white=0xe6e9e2,steel=0x778588,mist=0xb3c4c6,iron=0x374649,windowBlue=0x172b32,
  lamp=0xffd697,ice=0xbedcf7,orange=0xee6926,gold=0xe0b456,rope=0x696759
 function kit(){
- const p=[],color=[],light=[]
+ const p=[],color=[],light=[],skin=[]
  let baseZ=null
  const ink=new T.Color(),up=new V(0,0,1)
  function tri(a,b,c,col,emit=0){
@@ -17,7 +17,7 @@ function kit(){
   for(let i=0;i<3;i++){
    // Bake the ground bounce falloff into field-kit vertices just once.
    const ao=baseZ===null?1:.53+.47*T.MathUtils.smoothstep(p[p.length-7+i*3]-baseZ,-.24,1.18)
-   color.push(ink.r*ao,ink.g*ao,ink.b*ao);light.push(emit)
+   color.push(ink.r*ao,ink.g*ao,ink.b*ao);light.push(emit);skin.push(-1,-1)
   }
  }
  function face(a,b,c,d,col,emit=0){
@@ -60,20 +60,23 @@ function kit(){
    p.push(...v)
    if(panel.getY(i))color.push(ink.r*ao,ink.g*ao,ink.b*ao)
    else color.push(c0.getX(i)*ao,c0.getY(i)*ao,c0.getZ(i)*ao)
-   light.push(0)
+   light.push(0);skin.push(-1,-1)
   }
  }
+ function texel(v,tint,s,t){ink.setHex(tint);p.push(...v);color.push(ink.r,ink.g,ink.b);light.push(0);skin.push(s,t)}
  function geometry(){
   const q=new T.BufferGeometry()
+  q.setAttribute('uv',new T.Float32BufferAttribute(skin,2))
   q.setAttribute('position',new T.Float32BufferAttribute(p,3))
   q.setAttribute('color',new T.Float32BufferAttribute(color,3))
   q.setAttribute('lit',new T.Float32BufferAttribute(light,1))
   q.computeVertexNormals();q.computeBoundingSphere();q.computeBoundingBox()
   return q
  }
- return {box,rod,face,tri,close,wall,geometry,park,ground(height){baseZ=height}}
+ return {box,rod,face,tri,close,wall,geometry,park,texel,ground(height){baseZ=height}}
 }
 function freighter({berth,landing}){
+ if(G.stagedShip)return G.stagedShip({berth,landing})
  const body=kit(),house=kit(),{box,rod,face,tri}=body
  const D=berth.deck,C=berth.cabin,R=berth.ramp
  // Waterline, antifouling stripe, flared bow, sheer strake and bulwark.
@@ -312,6 +315,7 @@ function works(game,section){
    box(i,j,k+.064,size*.77,size*.22,.06,white)
    box(i,j,k+.098,size*.22,size*.77,.04,white)
   }
+  if(G.stagedProp?.(base.texel,part,p,box,section))continue
   if(kind==='wagon'){
    // A stationary cut of wagons, coupled along one surveyed track.
    const k=Number(section.name.slice(-1))||1
@@ -485,9 +489,9 @@ function scenery(game,{ship,d,nests,pier,berth,ending=false}){
  scene.add(root)
  const materials=new Set(),geometries=new Set()
  const mode={value:0}
- function surface(){
-  const m=new T.ShaderMaterial({side:T.DoubleSide,
-   uniforms:{sunlight:solar||{value:new V(.3,.4,.7)},mode,damage:{value:0},blink:{value:1}},
+ function surface(skin){
+  const m=new T.ShaderMaterial({side:T.DoubleSide,defines:skin?{STAGED_SKIN:1}:{},
+   uniforms:{skin:{value:skin},sunlight:solar||{value:new V(.3,.4,.7)},mode,damage:{value:0},blink:{value:1}},
    vertexShader:`
     attribute vec3 color;
     attribute float lit;
@@ -495,6 +499,7 @@ function scenery(game,{ship,d,nests,pier,berth,ending=false}){
     uniform float damage,blink;
     varying vec3 base;
     varying float heat;
+    varying vec2 skinUV;varying float light,snow;
     void main(){
      vec3 n=normalize(mat3(modelMatrix)*normal);
      float sun=max(0.,dot(n,sunlight));
@@ -502,6 +507,9 @@ function scenery(game,{ship,d,nests,pier,berth,ending=false}){
      float bounce=mix(.66,1.,.5+.5*n.z);
      float deck=max(n.z,0.);
      float glow=lit*blink*(1.-smoothstep(.2,.8,damage));
+     #ifdef STAGED_SKIN
+      skinUV=uv;light=bounce*mix(.127,.59,day)+sun*day*.56;snow=.14*deck;
+     #endif
      vec3 paint=mix(color,vec3(.69,.75,.81),.14*deck);
      base=paint*(bounce*mix(.127,.59,day)+sun*day*.56)*(1.-damage*.86)+color*glow;
      base+=vec3(.008,.015,.022)*(1.-day);
@@ -512,10 +520,17 @@ function scenery(game,{ship,d,nests,pier,berth,ending=false}){
     uniform float mode;
     varying vec3 base;
     varying float heat;
-    void main(){gl_FragColor=vec4(base,mode>.5&&mode<2.5?1.-heat:1.);}`})
+    #ifdef STAGED_SKIN
+     uniform sampler2D skin;varying vec2 skinUV;varying float light,snow;uniform float damage;
+    #endif
+    void main(){vec3 tone=base;
+    #ifdef STAGED_SKIN
+     if(skinUV.x>-.5)tone+=(mix(texture2D(skin,skinUV).rgb,vec3(.69,.75,.81),snow)-mix(vec3(1.),vec3(.69,.75,.81),snow))*light*(1.-damage*.86);
+    #endif
+    gl_FragColor=vec4(tone,mode>.5&&mode<2.5?1.-heat:1.);}`})
   return m
  }
- function add(geo,x,y,z,yaw=0,solid=true,paint=surface()){
+ function add(geo,x,y,z,yaw=0,solid=true,paint=surface(geo.userData.skin)){
   const m=new T.Mesh(geo,paint)
   materials.add(paint)
   geometries.add(geo)
@@ -577,7 +592,7 @@ function scenery(game,{ship,d,nests,pier,berth,ending=false}){
  const stations=ending?[]:game.site.forts||[]
  for(const q of stations){
   const geo=works(game,q)
-  q.mesh=add(geo,q.x,q.y,q.z,q.a,true,G.fieldMaterial(game.env,mode))
+  q.mesh=add(geo,q.x,q.y,q.z,q.a,true,G.stagedField(game.env,mode,undefined,G.stagedAtlas()))
   q.mesh.name=q.name
   q.mesh.userData.post=q
  }

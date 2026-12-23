@@ -244,7 +244,7 @@ function state(persist){
   const assault=d.kind==='search'||d.kind==='sweep'
   if(assault){
    if(!s.cleared||d.kind==='search'&&s.nests!==2)return null
-  }else if(!s.people||held<(d.hold||1)||s.people<(d.id==='M01'?8:1)||d.kind==='nest'&&s.nests!==3||d.kind==='road'&&!s.convoyLeft||d.kind==='raid'&&!s.returned)return null
+  }else if(!s.people||held<(d.hold||1)||s.people<(d.minAlive||1)||d.kind==='nest'&&s.nests!==3||d.kind==='road'&&!s.convoyLeft||d.kind==='raid'&&!s.returned)return null
   const row=record(d,s,held)
   if(assault)row.cleared=true
   file.log[d.id]=row
@@ -303,6 +303,7 @@ function plan(d){
   }
  }
  order.text=d.task||(d.kind==='hold'?'Keep at least one survivor in shelter through '+profileData.ranks.length+' waves.':order.text)
+ if(d.coverRequired)order.text+=' Land at least one hit on the infected.'
  if(d.id==='M06')order.text='Escort relief to '+order.where+' in wave 2. Keep two there for the wave 3 pickup. Get one patient out, then hold either bank through wave 4.'
  if(d.id==='M07')order.text='Get two technicians inside '+order.where+'. Both rail buildings must hold through the last wave.'
  if(d.id==='F13')order.text='Keep three at '+order.where+' until the van arrives in wave 2. Get two out and hold at least one shelter.'

@@ -743,7 +743,7 @@ G.flight=function(game){
   for(const m of mobs){
    if(m.gone)continue
    m.age+=dt;m.hurt=max(0,m.hurt-dt)
-   if(m.fall)crowd.step(m,dt,r.ground)
+   if(m.fall){crowd.step(m,dt,r.ground);if(m.gone)continue}
    else G.roamers.move(m,dt,world)
    mobs[keep++]=m
   }

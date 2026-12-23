@@ -82,7 +82,7 @@ function formation(groups,variant,w,story){
 }
 G.infected=function(game){
  const {env,fx,sound,world,ice}=game
- const crowd=G.crowd(game),radio=G.radio(game),leaps=G.leaps(game),arrivals=G.arrivals(game)
+ const crowd=G.crowd(game,onLanding),radio=G.radio(game),leaps=G.leaps(game),arrivals=G.arrivals(game)
  const support=G.support(game,radio),ambush=G.ambush?.(game,radio)
  const encounters=G.encounters?.(game,radio,kill)
  const mobs=[],shelters=[],events=[],fronts=[],bins=new Map(),variants=new Map()
@@ -162,10 +162,12 @@ G.infected=function(game){
   s.reinforced=s.rescued=s.inTransfer=s.teamLost=s.teamFriendly=0
   s.roofs=s.roofJumps=s.friendly=s.bestShot=s.commendations=s.climbs=s.people=s.start=s.lost=s.guards=s.tossed=s.assisted=s.largest=0
   const story=!!game.campaign?.run
-  for(const [id,x,y,z,n,shape] of goals){
-   const index=shelters.length,h=env.ground(x,y)
+  for(const [id,x,y,z,n,shape,,rim] of goals){
+   const index=shelters.length
+   const samples=rim?.[3]?.map(([u,v])=>env.ground(u,v)).sort((a,b)=>a-b)
+   const h=samples?samples[samples.length>>1]:rim?env.ground(rim[0],rim[1]):env.ground(x,y)
    const pos=new V(x,y,h+z)
-   shelters.push({index,id,pos,shape,shield:game.hangar?.has?.('gate')?1:0,left:n,start:n,backup:0,wounded:Math.floor(n/9),saved:0,name:letters[index],hurt:0,next:0,rounds:0,z:h,loss:story?0:world.records?.rows.get('b'+id)?.loss||0,injury:0,friendly:0})
+   shelters.push({index,id,pos,shape,roofEdge:rim?.[2],shield:game.hangar?.has?.('gate')?1:0,left:n,start:n,backup:0,wounded:Math.floor(n/9),saved:0,name:letters[index],hurt:0,next:0,rounds:0,z:h,loss:story?0:world.records?.rows.get('b'+id)?.loss||0,injury:0,friendly:0})
    s.start+=n
   }
   world.protect(shelters.map(s=>s.id),story)
@@ -367,7 +369,7 @@ G.infected=function(game){
   if(!n)return 0
   const s=game.stats
   const giant=agent===8
-  if(!friendly&&!giant&&game.campaign?.run?.ward&&s.treated<2){
+  if(!friendly&&!giant&&agent!==5&&game.campaign?.run?.ward&&s.treated<2){
    const saved=Math.min(2-s.treated,n)
    if(saved===n){
     if(!radio.incident?.(sh,agent,'ward')&&!s.treated)radio.story?.(['WARD'],true)
@@ -495,12 +497,12 @@ G.infected=function(game){
     const lost=casualties(sh,n,true,G.debrief?.gun(i))
     losses+=lost
     if(lost)severity=3
+    const volume=world.strike(sh,hit,i,contact,direct,harm*force)
     if(sh.loss>=1){
-     severity=4;game.stats.structures++;game.groundSound(contact,'fracture','building_collapse',game.pan(contact))
+     severity=4;game.stats.structures++;game.groundSound(contact,'fracture','building_collapse',game.pan(contact),false,volume)
      fx.collapse(contact)
     }
-    if(sh.loss<1&&harm>.09)game.groundSound(contact,'fracture','building_partial',game.pan(contact))
-    world.strike(sh,hit,i,contact,direct,harm*force)
+    if(sh.loss<1&&harm>.09)game.groundSound(contact,'fracture','building_partial',game.pan(contact),false,volume)
     if(sh.loss>=1||harm>.092){
      fx.ignite(contact.clone(),sh.loss>=1?11:3+sh.loss*6,sh.loss>=1?24:12,sh.id)
      if(sh.loss>=1)fx.settle(sh.id,sh.z)
@@ -591,10 +593,18 @@ G.infected=function(game){
   // Fire at the door, only on the lethal breach. Keep the actual pair
   // alive for the charge's wind-up and radial knockdown. Never intercept
   // friendly fire, an unpaired walker or a breach a ward or brace stops.
-  if(s.left===1&&(m.type===8||(!s.shield&&!(game.campaign?.run?.ward&&game.stats.treated<2)))&&
+  if(s.left===1&&(m.type===8||m.type===5||(!s.shield&&!(game.campaign?.run?.ward&&game.stats.treated<2)))&&
      game.hangar?.failsafe?.(s))return true
   if(m.type===0){s.walker.gone=true;s.walker=null}
   m.gone=true
+  if(m.type===5){
+   s.shield=0
+   game.stats.breaches++
+   detonate(m)
+   const n=casualties(s,Math.ceil(s.left/2),false,5)
+   game.notice(s.name+'  /  Bomb at the door  ·  '+n+' lost  ·  Braces gone',2.45)
+   return false
+  }
   if(s.shield&&m.type!==8){
    s.shield--;game.stats.braced++
    game.recorder?.event('brace',s,{source:G.debrief.source(m.type)})
@@ -608,8 +618,8 @@ G.infected=function(game){
    s.loss=1;s.injury=0
    game.stats.structures++;game.stats.demolished++
    const p=m.p.clone().setZ(s.z+1.2)
-   world.strike(s,{id:s.id,p},2,p,true,1)
-   game.groundSound(s.pos,'fracture','building_collapse',game.pan(s.pos))
+   const volume=world.strike(s,{id:s.id,p},2,p,true,1)
+   game.groundSound(s.pos,'fracture','building_collapse',game.pan(s.pos),false,volume)
    fx.collapse(s.pos);fx.settle(s.id,s.z)
   }
   casualties(s,kinds[m.type][4],false,m.type)
@@ -623,6 +633,9 @@ G.infected=function(game){
   const wading=nav.grid[cell]===5&&!ice.active
   m.wade=clamp(m.wade+dt*(wading?3.9:-4.8),0,1)
   const distance=nav.length[m.goal][cell]
+  if(m.type===5&&s.left&&distance>0&&distance<=46&&!m.warned&&!game.campaign?.run?.scene?.convoy){
+   m.warned=radio.bomb?.(m,s)
+  }
   const scene=game.campaign?.run?.scene
   if(scene?.convoy?scene.pursuit(m,s):distance===0&&nav.steps[m.goal][cell]===5)return breach(m,s,dt)
   if(s.walker===m)s.walker=null
@@ -720,17 +733,29 @@ G.infected=function(game){
   p.z=wading||Math.abs(p.z-z)>1.55&&!m.jump?p.z+(z-p.z)*Math.min(1,dt*10):z
   return true
  }
- function throwBody(m,center,force,dead){
+ function throwBody(m,center,force,dead,lift=0){
   const above=m.vault||m.fall?.air
   const landing=above&&!dead?leaps.street(m).p:null
-  crowd.toss(m,center,force,dead,!!above,landing)
+  crowd.toss(m,center,force,dead,!!above,landing,lift)
   if(above){
    m.vault=null;m.nextLeap=m.age+3.4;m.dip=m.lift=0
   }
  }
- function kill(m,center,force,assisted=false){
+ function onLanding(m,f){
+  const shot=f.launch
+  f.launch=null
+  if(f.drop<=6)return
+  m.hp-=(f.drop-6)*3
+  m.hurt=.22
+  if(m.hp>0)return
+  if(shot.trace)G.merit.contact(shot.trace,true,m.type)
+  game.stats.largest=Math.max(game.stats.largest,++shot.kills)
+  kill(m,m.p,0,false,0,true)
+ }
+ function kill(m,center,force,assisted=false,lift=0,landed=false){
   if(!assisted&&!m.exitAfter)game.journal?.contact(m.type)
-  if(!m.inside)throwBody(m,center,force,true)
+  if(landed)crowd.retire(m)
+  else if(!m.inside)throwBody(m,center,force,true,lift)
   m.gone=true;m.burn=null
   if(!game.practice||!assisted)game.stats.kills++
   if(!assisted&&game.practice)encounters?.assisted(m)
@@ -747,11 +772,19 @@ G.infected=function(game){
   }
   if(assisted)game.stats.assisted++
   if(m.type===8){game.stats.giants++;radio.guide?.down(m)}
-  if(m.type===5){
-   radio.volatile?.(m)
-   fx.burst(m.p,4.7,false,1.3);game.groundSound(m.p,'hit',1,false,game.pan(m.p),.43)
-   front(m.p,1,.77,true)
-  }
+  if(m.type===5)detonate(m)
+ }
+ // Separate secondary front. Only an actual door breach costs shelter lives.
+ function detonate(m){
+  const p=m.p.clone(),radius=24
+  radio.volatile?.(m)
+  fx.burst(p,13,false,1.3,null,'plain',radius)
+  fx.fuel?.(p,{radius:15,h:2.1,k:.66,id:m.id,key:'volatile'+m.id},true)
+  fx.pressure?.(p,radius,.65,true,world.floor,23,0,radius)
+  const pan=game.pan(p)
+  game.groundSound(p,'hit',2,false,pan,.9)
+  game.groundSound(p,'fuel',pan,.8,true)
+  front(p,2,1,true,{radius,waveTime:.65,power:160,round:'volatile',force:.85})
  }
  // The visible front and impulse share the same timing. Dust travels farther.
  // Death and knockdown have separate radii. Live ragdolls rejoin the path.
@@ -950,11 +983,15 @@ G.infected=function(game){
     if((giant&&!stagger||f.i===0)&&strength<1)continue
     if(!f.hits++&&!f.secondary)game.stats.hits++
     game.hitConfirm=.21
+    // A shell just beside the feet kicks upward. Keep centre hits and
+    // grazing shock fronts, rescue pulses and roof landings unchanged.
+    const lift=!giant&&!f.secondary&&!f.fuel&&f.i&&!m.vault&&!m.fall&&!m.lift?
+     (f.i===2?31:24)*f.scale*(m.type===4?.72:1)*smoothstep(frac,.14,.42)*(1-smoothstep(frac,.54,.75)):0
     const untouched=m.hp===m.max
     m.hp-=strength;m.hurt=.22
     if(f.trace)G.merit.contact(f.trace,m.hp<=0,m.type)
     if(m.hp<=0){
-     kill(m,f.p,impulse);f.kills++
+     kill(m,f.p,impulse,false,lift);f.kills++
      if(untouched)f.clean++
      game.stats.largest=Math.max(game.stats.largest,f.kills)
     }else if(giant&&!stagger){
@@ -967,7 +1004,8 @@ G.infected=function(game){
      // A pressure shell cannot curtail the longer rescue pulse.
      if((wave||f.fuel)&&m.fall?.hold)continue
      if(m.atDoor){m.atDoor=0;if(shelters[m.goal]?.walker===m)shelters[m.goal].walker=null}
-     throwBody(m,f.p,impulse,false);game.stats.tossed++
+     throwBody(m,f.p,impulse,false,lift);game.stats.tossed++
+     if(lift>0){m.fall.launch=f;m.fall.peak=m.bones[2]}
      if(f.i===0)m.fall.stagger=true
      else if(giant){m.fall.stagger=true;radio.field?.('giant')}
      else if(wave&&(f.tosses=(f.tosses||0)+1)===4)radio.field?.('concussion')
@@ -1136,7 +1174,7 @@ G.infected=function(game){
  // street, cannot cost civilians and never holds the next wave open.
  function passBy(m,dt){
   if(m.hideout&&ambush?.tick(m,dt,null,kill))return !m.gone
-  if(m.fall)crowd.step(m,dt,transitGround||nav)
+  if(m.fall){crowd.step(m,dt,transitGround||nav);if(m.gone)return false}
   else if(m.strayed)m.street.coast(m,dt)
   else game.flight.coast(m,dt)
   if(game.t<m.exitAfter||m.fall||m.hurt>0)return true
@@ -1175,7 +1213,7 @@ G.infected=function(game){
      if(pinned(m)){mobs[k++]=m;continue}
      m.age+=dt;m.hurt=Math.max(0,m.hurt-dt)
      if(m.hideout&&ambush.tick(m,dt,null,kill)){if(!m.gone)mobs[k++]=m;continue}
-     if(m.fall)crowd.step(m,dt,patrolGround)
+     if(m.fall){crowd.step(m,dt,patrolGround);if(m.gone)continue}
      else if(!encounters?.engage(m,dt))game.flight.coast(m,dt)
      mobs[k++]=m
     }
@@ -1276,7 +1314,7 @@ G.infected=function(game){
      if(m.fall)for(let k=2;k<45;k+=3)m.bones[k]-=dt*4.5
      mobs[keep++]=m;continue
     }
-    if(m.fall)crowd.step(m,dt,nav)
+    if(m.fall){crowd.step(m,dt,nav);if(m.gone)continue}
     else if(m.vault)leaps.step(m,dt)
     else if(!walk(m,dt))continue
     if(m.street){mobs[keep++]=m;optional++;continue}
@@ -1311,7 +1349,8 @@ G.infected=function(game){
    if(s.wave===s.stages.length){
     if(scene?.waiting||support.active||s.assignment?.state==='inbound'){crowd.render(dt,mobs,nav);return}
     ending=3.35
-    game.notice('Perimeter secure',2.45);radio.call('safe',true)
+    if(scene?.needsCover)game.notice('No covering fire',2.45)
+    else{game.notice('Perimeter secure',2.45);radio.call('safe',true)}
    }else{
     wait=4.8+random()*1.35;radio.call('clear',true)
    }
